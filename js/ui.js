@@ -268,7 +268,7 @@ export function initUI(app) {
     } else galIdx = U.galaxies.map((g, gi) => ({ gi, key: g.key.startsWith('cognome:') ? g.key.slice(8) : norm(g.name), m: nG(g) }))
       .sort((a, b) => b.m - a.m);
   }
-  const galLabel = (gi, m) => `${app.universe.galaxies[gi].name} · ${m} ${m === 1 ? 'stella' : 'stelle'}`;
+  const galLabel = (gi, m) => `${app.universe.galaxies[gi].name} · ${t('stars', { n: m })}`;
   function matches(q, max = 12) {
     indexes();
     const out = [];

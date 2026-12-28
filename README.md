@@ -1,37 +1,59 @@
 ﻿# Memory Firmament
 
-**Firmamento della Memoria**: un universo in 3D dove ogni stella è una persona scomparsa.
-Le persone con lo stesso cognome formano una galassia, le famiglie grandi un ammasso di galassie;
-le stelle sono legate dalle parentele (genitori e figli, coniugi, fratelli).
+**A memorial universe in 3D: every star is a person who has passed away.**
 
-**Guardalo online:** https://kingpaic.github.io/memory-firmament/
+People who share a surname form a galaxy, large families form clusters of galaxies, and family
+bonds (parents and children, spouses, siblings) draw constellations between the stars.
 
-- circa 500.000 persone, 195.952 galassie di cognome e 308.774 stelle sole
-- cerca un nome o un cognome, entra in una famiglia, clicca una stella per vederne i legami
-- la barra del tempo fa nascere il cielo anno per anno
-- ogni vista ha un link da condividere
+### [▶ Open it online](https://kingpaic.github.io/memory-firmament/)
 
-## Fonti dei dati
+![Flying through the universe of 500,000 stars](media/universe.gif)
 
-Solo fonti aperte, unite dagli script in `tools/`:
+## What you can do
+
+- **Explore about 500,000 people**: 195,952 surname galaxies and 308,774 lone stars.
+- **Search** a name or a surname, enter a family, click a star to see all its bonds.
+- **Light a candle** for someone and send a lantern up to their star.
+- **Let time flow**: the time bar makes the sky grow year after year.
+- **Share** any view: every view has its own link.
+- **12 languages**, chosen from the flag menu: English, Italiano, Español, Français, Deutsch,
+  Português, Nederlands, Polski, Русский, Українська, 中文, 日本語.
+
+### A family: the Bachs
+
+![The Bach family constellation](media/family.gif)
+
+### A light for someone
+
+![Lighting a candle in the meadow](media/candle.gif)
+
+### The sky through the centuries
+
+![The sky growing over time](media/time.gif)
+
+## Data sources
+
+Only open sources, merged by the scripts in `tools/`:
 
 - [Wikidata](https://www.wikidata.org/) (CC0)
 - [GND, Deutsche Nationalbibliothek](https://www.dnb.de/gnd) (CC0)
 - Cross-verified database of notable people, Laouenan et al. 2022 (Scientific Data)
 - [Pantheon](https://pantheon.world/), MIT Media Lab
 
-I dati in `data/cosmo/` derivano da queste fonti e restano sotto le loro licenze; chi li riusa
-deve citarle.
+The data in `data/cosmo/` comes from these sources and stays under their licences; please credit
+them if you reuse it.
 
-## Avviarlo in locale
+## Run it locally
 
 ```
 py -m http.server 5317
 ```
 
-poi apri http://localhost:5317/?dati=cosmo
+then open http://localhost:5317/?dati=cosmo
 
-## Rigenerare i dati
+Add `&lang=en` (or any other language code) to force a language.
+
+## Rebuild the data
 
 ```
 py tools/wikidata.py; py tools/gnd.py; py tools/unisci.py
@@ -39,6 +61,12 @@ py tools/cosmo.py
 node tools/cosmo_layout.mjs
 ```
 
-## Licenza
+## Translations
 
-Codice: MIT (vedi `LICENSE`). Dati: le licenze delle fonti sopra.
+Every visible text lives in `lang/<code>.json`. `lang/it.json` is the base: a missing key falls
+back to it. To add a language, copy `en.json`, translate the values and add the language to
+`LANGS` in `js/i18n.js`.
+
+## Licence
+
+Code: MIT (see `LICENSE`). Data: the licences of the sources above.

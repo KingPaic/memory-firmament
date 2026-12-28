@@ -130,5 +130,6 @@
  "pr_done": "Het licht is aangekomen. Nu straalt de ster van {name} een beetje helderder.",
  "storage_full": "De browseropslag is vol (foto's nemen veel ruimte in). Het prototype slaat alles lokaal op: probeer een kleinere foto.",
  "language": "Taal",
- "source": "Bron: {s}."
+ "source": "Bron: {s}.",
+ "family_of": "Familie {name}"
 }

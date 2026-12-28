@@ -130,5 +130,6 @@
  "pr_done": "The light has arrived. Now {name}'s star shines a little brighter.",
  "storage_full": "The browser storage is full (photos take a lot of space). The prototype saves everything locally: try a smaller photo.",
  "language": "Language",
- "source": "Source: {s}."
+ "source": "Source: {s}.",
+ "family_of": "The {name} family"
 }

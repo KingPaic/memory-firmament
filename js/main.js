@@ -1205,7 +1205,8 @@ flight = null;
   controls.target.copy(sphere.center);
   camera.position.copy(sphere.center).add(new THREE.Vector3(0, 0.55, 1).normalize().multiplyScalar(Math.max(150, sphere.radius * (COSMO ? 1.3 : 2.6))));
 }
-pannello();
+// pannello di regolazione: solo in locale (o con ?regola) per chi sviluppa
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || new URLSearchParams(location.search).has('regola')) pannello();
 app.pronto = true; // da qui la ricerca dall'indirizzo (?cerca=) può volare
 
 // ------------------------------------------------------------------ link condivisibili

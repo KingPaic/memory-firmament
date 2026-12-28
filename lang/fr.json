@@ -130,5 +130,6 @@
  "pr_done": "La lumière est arrivée. L'étoile de {name} brille maintenant un peu plus.",
  "storage_full": "L'espace du navigateur est plein (les photos prennent beaucoup de place). Le prototype enregistre tout en local : essayez une photo plus petite.",
  "language": "Langue",
- "source": "Source: {s}."
+ "source": "Source: {s}.",
+ "family_of": "Famille {name}"
 }

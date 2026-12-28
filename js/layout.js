@@ -12,6 +12,7 @@
 //  - Luci, ricordi e visite rendono le stelle più grandi e luminose e le galassie più ricche di polvere.
 
 import * as THREE from 'three';
+import { t as tr } from './i18n.js';
 
 export function hashStr(str) {
   let h = 2166136261 >>> 0;
@@ -281,7 +282,7 @@ export function computeUniverse(persons, edges, now = new Date()) {
     }
     galaxies.push({
       key, members, R, latest, first,
-      name: m === 1 ? persons[members[0]].name : 'Famiglia ' + top[0],
+      name: m === 1 ? persons[members[0]].name : tr('family_of', { name: top[0] }),
       sectors: sectorsOf(members.map(i => persons[i].origin)),
       arms: 2 + Math.floor(rnd() * 3), // solo per la polvere
       hue: rnd(),
@@ -418,7 +419,7 @@ export function cosmoGalaxies(E, pos) {
     const ids = [];
     if (!sub) {
       ids.push(out.length);
-      out.push(Object.assign(base('cognome:' + k, i, rnd), { name: 'Famiglia ' + cap(nome), n, R: raggioGalassia(n), first: y0, latest: y1, pezzo, chiave: k }));
+      out.push(Object.assign(base('cognome:' + k, i, rnd), { name: tr('family_of', { name: cap(nome) }), n, R: raggioGalassia(n), first: y0, latest: y1, pezzo, chiave: k }));
     } else {
       const C = base('cognome:' + k, i, rnd), Rc = raggioCluster(sub), K = sub.length;
       sub.forEach(([a0, a1, c], j) => {
@@ -427,7 +428,7 @@ export function cosmoGalaxies(E, pos) {
         const q = C.quat.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.9 * Math.sin(th), th, 0.9 * Math.cos(th))));
         ids.push(out.length);
         out.push(Object.assign(base('cognome:' + k + '#' + j, i, rnd), {
-          name: 'Famiglia ' + cap(nome), sub: a0 === a1 ? String(a0) : a0 + '–' + a1, n: c, R: raggioGalassia(c),
+          name: tr('family_of', { name: cap(nome) }), sub: a0 === a1 ? String(a0) : a0 + '–' + a1, n: c, R: raggioGalassia(c),
           first: a0, latest: a1, pezzo, chiave: k, cluster: { R: Rc, k: K, j, centro: C.center },
           center: C.center.clone().add(off), quat: q, hue: (C.hue + j * 0.04) % 1,
         }));
