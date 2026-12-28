@@ -164,7 +164,7 @@ input, textarea, #panel .bio, #panel .memory p { user-select: text; -webkit-user
 #paese option { background: #0b0e1c; }
 #nomi-paesi { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
 .nome-paese { position: absolute; left: 0; top: 0; white-space: nowrap; color: #e8ecff; letter-spacing: .08em;
-  text-shadow: 0 0 10px rgba(120,170,255,.75), 0 0 2px #000; font-weight: 300; will-change: transform; }
+  color: #ffe6b0; text-shadow: 0 0 12px rgba(255,190,90,.8), 0 0 2px #000; font-weight: 300; will-change: transform; }
 
 /* ricerca di un cognome: anelli sulle galassie trovate e lista */
 .search-mark { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; }

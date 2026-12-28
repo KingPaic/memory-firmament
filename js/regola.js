@@ -3,12 +3,12 @@
 const VOCI = [
   ['Universo', [
     ['Stelle', [
-      ['uStelle', 'Luminosità', 1.12, 0, 4, 0.01],
-      ['uStelleMin', 'Lontane (minimo)', 0.34, 0, 0.8, 0.005],
+      ['uStelle', 'Luminosità', 0.98, 0, 4, 0.01],
+      ['uStelleMin', 'Lontane (minimo)', 0.45, 0, 0.8, 0.005],
       ['uDimStelle', 'Grandezza', 3, 0.2, 6, 0.01],
-      ['uBrillio', 'Brillio', 0.35, 0, 1, 0.01],
-      ['uBrillioVel', 'Velocità brillio', 1, 0.1, 4, 0.05],
-      ['uCalo', 'Calo con la distanza', 0.6, 0, 1, 0.01],
+      ['uBrillio', 'Brillio', 0.6, 0, 1, 0.01],
+      ['uBrillioVel', 'Velocità brillio', 0.55, 0.1, 4, 0.05],
+      ['uCalo', 'Calo con la distanza', 0.25, 0, 1, 0.01],
     ]],
     ['Galassie', [
       ['uAloni', 'Alone', 0.79, 0, 1.5, 0.01],
@@ -19,7 +19,7 @@ const VOCI = [
       ['uGradi', 'Gradi di parentela', 5, 1, 5, 1],
     ]],
     ['Bagliore', [
-      ['uBloom', 'Forza', 0.84, 0, 3, 0.01],
+      ['uBloom', 'Forza', 0.74, 0, 3, 0.01],
       ['uBloomR', 'Raggio', 0.41, 0, 1, 0.01],
       ['uBloomS', 'Soglia', 0.61, 0, 1, 0.01],
     ]],

@@ -50,8 +50,8 @@ const shared = {
   uFocusMix: { value: 0 },
   uView: { value: 1e9 },
   uEspo: { value: 1 }, // esposizione automatica: scende dove le stelle si ammassano sullo schermo
-  uStelle: { value: 1.12 }, uStelleMin: { value: 0.34 }, uDimStelle: { value: 3 }, uAloni: { value: 0.79 },
-  uBrillio: { value: 0.35 }, uBrillioVel: { value: 1 }, uCalo: { value: 0.6 }, uPolvere: { value: 1 },   // oltre questa distanza dalla camera le cose sfumano e spariscono // 0 = tutte visibili, 1 = solo quella a fuoco
+  uStelle: { value: 0.98 }, uStelleMin: { value: 0.45 }, uDimStelle: { value: 3 }, uAloni: { value: 0.79 },
+  uBrillio: { value: 0.6 }, uBrillioVel: { value: 0.55 }, uCalo: { value: 0.25 }, uPolvere: { value: 1 },   // oltre questa distanza dalla camera le cose sfumano e spariscono // 0 = tutte visibili, 1 = solo quella a fuoco
 };
 function updateScale() {
   const v = new THREE.Vector2();
@@ -129,10 +129,10 @@ const starMat = new THREE.ShaderMaterial({
       // le stelle vicine brillano di più, quelle lontane si spengono piano verso il fondo
       float lont = smoothstep(0.0, uView * 0.6, -mv.z);
       float calo = 1.0 - uCalo * lont;
-      float trema = 1.0 + uBrillio * sc * (1.0 - 0.6 * lont);
+      float trema = 1.0 + uBrillio * sc;
       // le stelle senza famiglia da lontano si fanno da parte: si devono vedere le galassie
       float solo = 1.0 - aSolo * 0.8 * smoothstep(2500.0, 15000.0, -mv.z);
-      vAlpha = solo * appear * max(k * sqrt(k), uStelleMin * uMondo) * uStelle * calo * max(trema, 0.0) * uEspo;
+      vAlpha = solo * appear * max(k, uStelleMin) * uStelle * calo * max(trema, 0.0) * uEspo;
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */`
@@ -156,11 +156,11 @@ const starMat = new THREE.ShaderMaterial({
 // alone di ogni galassia, tutti in un solo oggetto: più membri = più grande e più luminoso.
 // Si spegne avvicinandosi (lì parlano le stelle) e appare con l'anno della prima morte.
 const haloMat = new THREE.ShaderMaterial({
-  uniforms: { uScale: shared.uScale, uYear: shared.uYear, uFocus: shared.uFocus, uFocusEnd: shared.uFocusEnd, uFocusMix: shared.uFocusMix, uView: shared.uView, uAloni: shared.uAloni, uMondo: shared.uMondo, uPaese: shared.uPaese },
+  uniforms: { uScale: shared.uScale, uYear: shared.uYear, uFocus: shared.uFocus, uFocusEnd: shared.uFocusEnd, uFocusMix: shared.uFocusMix, uView: shared.uView, uAloni: shared.uAloni, uMondo: shared.uMondo, uPaese: shared.uPaese, uTime: shared.uTime, uEspo: shared.uEspo },
   vertexShader: /* glsl */`
     attribute float aR; attribute float aLight; attribute float aFirst; attribute vec3 aColor; attribute float aGal; attribute float aPaese; attribute float aM;
     uniform float uPaese;
-    uniform float uScale; uniform float uYear; uniform float uFocus; uniform float uFocusEnd; uniform float uFocusMix; uniform float uView; uniform float uAloni; uniform float uMondo;
+    uniform float uScale; uniform float uYear; uniform float uFocus; uniform float uFocusEnd; uniform float uFocusMix; uniform float uView; uniform float uAloni; uniform float uMondo; uniform float uTime; uniform float uEspo;
     varying vec3 vColor; varying float vAng;
     void main() {
       vAng = fract(sin(aGal * 12.9898) * 43758.5453) * 3.14159;
@@ -174,16 +174,22 @@ const haloMat = new THREE.ShaderMaterial({
       near *= step(0.001, view);
       float px = aR * 4.0 * uScale / max(d, 1.0);
       // più membri = disco più grande: le famiglie piccole restano piccole, le grandi si vedono da lontano
-      float minPx = (2.0 + 24.0 * aLight * aLight) * mix(0.4, 1.0, uMondo);
+      float minPx = 4.0 + 21.0 * aLight * aLight;
       // da lontano le famiglie di poche persone si spengono: restano le galassie che contano
       // da un paese intero ~30 membri, da un terzo ~4, più vicino tutte
-      float conta = sqrt(aM) * 4000.0 / max(d, 1.0);
+      float conta = sqrt(aM) * 14000.0 / max(d, 1.0);
       appear *= smoothstep(0.7, 1.0, conta);
       gl_PointSize = appear * near > 0.0 ? clamp(px, minPx, 256.0) : 0.0;
       // un alone più piccolo del minimo: la sua luce si divide sull'area (da lontanissimo)
       float kp = clamp(px / minPx, 0.0, 1.0);
       // da lontano la galassia è un piccolo faro: più membri, più grande e più luce
-      vColor = aColor * aLight * appear * near * uAloni * view * mix(uMondo, 1.0, kp * kp) * (1.0 + 2.0 * (1.0 - kp) * uMondo) * mix(aLight * aLight, 1.0, kp);
+      vColor = aColor * max(aLight, 0.6) * appear * near * uAloni * view * mix(uMondo, 1.0, kp * kp) * mix(0.9, 1.0, kp) * mix(max(aLight * aLight, 0.8), 1.0, kp);
+      // la luce vibra piano: due onde lente e sfasate per ogni galassia, come stelle viste attraverso l'aria
+      float h1 = fract(sin(aGal * 78.233) * 43758.5453), h2 = fract(sin(aGal * 39.425) * 24634.6345);
+      float vib = sin(uTime * (0.5 + 0.7 * h1) + h2 * 6.2832) * sin(uTime * (0.21 + 0.3 * h2) + h1 * 6.2832);
+      vColor *= 1.0 + 0.5 * vib;
+      // da lontano nessuna galassia supera una luce fissa: dove sono tante (Germania) non diventano una macchia bianca
+      vColor = min(vColor, vec3(mix(0.6, 1.0, kp))) * uEspo;
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */`
@@ -247,7 +253,7 @@ let CG = null, galOfPerson = [];
 let GC = new Float32Array(0), GR = new Float32Array(0), GP = new Int16Array(0); // centri e raggi delle galassie, per i giri veloci
 let U = null;              // risultato di computeUniverse
 let uni = null;            // gruppo con gli oggetti del cielo
-let starGeo, starPoints, linesGeo, planetGeo, planetData = [];
+let haloGeoG = null, starGeo, starPoints, linesGeo, planetGeo, planetData = [];
 // persone accese dalla ricerca (omonimi): pulsano e mostrano il nome
 let evidIds = new Set(), evid = [];
 function applyEvid() {
@@ -524,6 +530,7 @@ function buildUniverse() {
   haloGeo.setAttribute('aGal', new THREE.BufferAttribute(hg, 1));
   haloGeo.setAttribute('aPaese', new THREE.BufferAttribute(hpa, 1));
   haloGeo.setAttribute('aM', new THREE.BufferAttribute(hm, 1));
+  haloGeoG = haloGeo;
   const halos = new THREE.Points(haloGeo, haloMat);
   halos.frustumCulled = false;
   uni.add(halos);
@@ -800,13 +807,31 @@ function updateEspo() {
       const cx = (e[0] * x + e[4] * y + e[8] * z + e[12]) / w, cy = (e[1] * x + e[5] * y + e[9] * z + e[13]) / w;
       if (cx < -1 || cx > 1 || cy < -1 || cy > 1) continue;
       const raw = S[i] * sc / w, px = Math.min(160, Math.max(2.5, raw)), k = Math.min(1, raw / 2.5);
-      const a = Math.max(k * Math.sqrt(k), smin) * ap;
+      const a = Math.max(k, smin) * ap;
       espoCell[Math.min(9, (cy + 1) * 5 | 0) * 16 + Math.min(15, (cx + 1) * 8 | 0)] += a * px * px * 0.12 * step;
+    }
+    // anche le galassie (aloni) accendono lo schermo: contano nella stessa misura
+    if (haloGeoG) {
+      const HP = haloGeoG.attributes.position.array, HR = haloGeoG.attributes.aR.array, HL = haloGeoG.attributes.aLight.array;
+      const HM = haloGeoG.attributes.aM.array, HF = haloGeoG.attributes.aFirst.array, hn = HR.length;
+      const hs = Math.max(1, Math.floor(hn / 40000)), usc = shared.uScale.value, al = shared.uAloni.value;
+      for (let i = 0; i < hn; i += hs) {
+        if (HF[i] > yr + 0.3) continue;
+        const x = HP[i * 3], y = HP[i * 3 + 1], z = HP[i * 3 + 2];
+        const w = e[3] * x + e[7] * y + e[11] * z + e[15];
+        if (w <= 0.5 || w > view) continue;
+        if (Math.sqrt(HM[i]) * 14000 / w < 0.7) continue;
+        const cx = (e[0] * x + e[4] * y + e[8] * z + e[12]) / w, cy = (e[1] * x + e[5] * y + e[9] * z + e[13]) / w;
+        if (cx < -1 || cx > 1 || cy < -1 || cy > 1) continue;
+        const L = HL[i], minPx = 4 + 21 * L * L, px = Math.min(256, Math.max(minPx, HR[i] * 4 * usc / w)), kp = Math.min(1, HR[i] * 4 * usc / w / minPx);
+        const b = Math.min(Math.max(L, 0.6) * al * (0.9 + 0.1 * kp) * (Math.max(L * L, 0.8) * (1 - kp) + kp), 0.6 + 0.4 * kp);
+        espoCell[Math.min(9, (cy + 1) * 5 | 0) * 16 + Math.min(15, (cx + 1) * 8 | 0)] += b * px * px * 0.05 * hs;
+      }
     }
     const v = new THREE.Vector2(); renderer.getDrawingBufferSize(v);
     const area = v.x * v.y / 160, ord = Array.from(espoCell).sort((a, b) => b - a);
     espoDens = ord[8] / area; // la nona zona più piena: un'unica stella grande non basta a spegnere tutto
-    espoTarget = espoDens > ESPO_SOGLIA ? Math.max(0.2, Math.pow(ESPO_SOGLIA / espoDens, 0.75)) : 1;
+    espoTarget = espoDens > ESPO_SOGLIA ? Math.max(0.3, Math.pow(ESPO_SOGLIA / espoDens, 0.75)) : 1;
   }
   const u = shared.uEspo;
   u.value += (espoTarget - u.value) * 0.12;
@@ -1583,8 +1608,8 @@ renderer.setAnimationLoop(() => {
   updateCamera(t);
   updateFocus();
   // limite di vista: da vicino si vede il quartiere, da lontano tutto
-  shared.uView.value = Math.max(2500, camera.position.distanceTo(controls.target) * 2.2);
-  shared.uMondo.value = Math.min(1, Math.max(0.5, 30000 / camera.position.distanceTo(controls.target)));
+  shared.uView.value = Math.max(30000, camera.position.distanceTo(controls.target) * 2.5); // da dentro un paese si vede tutto il suo cielo
+  shared.uMondo.value = 1; // luce uguale a ogni distanza
   updateViewShift();
   controls.update();
   updateLabels();

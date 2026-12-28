@@ -26,47 +26,167 @@ export function costruisciPaesi(P, shared) {
   const ca = new THREE.Color(), cb = new THREE.Color();
   for (const [x1, z1, x2, z2, a, b] of P.confini) {
     const A = paesi[a], B = b >= 0 ? paesi[b] : null;
-    ca.setHSL(tinta(A.cc), 0.8, 0.68);
-    cb.setHSL(B ? tinta(B.cc) : tinta(A.cc), 0.8, 0.68);
-    if (B) { ca.lerp(new THREE.Color(1, 1, 1), 0.25); cb.lerp(new THREE.Color(1, 1, 1), 0.25); }
+    // oro, appena sfumato verso il colore di ciascun paese
+    ca.setHSL(0.11 + (tinta(A.cc) - 0.5) * 0.04, 0.85, 0.62);
+    cb.setHSL(0.11 + ((B ? tinta(B.cc) : tinta(A.cc)) - 0.5) * 0.04, 0.85, 0.62);
     pos.push(x1, 0, z1, x2, 0, z2);
     col.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b);
     const len = Math.hypot(x2 - x1, z2 - z1);
     const f0 = (x1 + z1) * 0.00008;
     fase.push(f0, f0 + len * 0.00008);
-    forza.push(B ? 1 : 0.35, B ? 1 : 0.35);
+    forza.push(B ? 1 : 0.75, B ? 1 : 0.75);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
   geo.setAttribute('aFase', new THREE.Float32BufferAttribute(fase, 1));
   geo.setAttribute('aForza', new THREE.Float32BufferAttribute(forza, 1));
-  const mat = new THREE.ShaderMaterial({
-    uniforms: { uTime: shared.uTime, uLuce: { value: 1 } },
+  // ---- confine 3D: una parete di luce dorata, alta uguale ovunque, che sfuma verso l'alto.
+  // Sta nel mondo (non sullo schermo), quindi i lati si uniscono senza gradini e da ogni angolo ha lo stesso spessore.
+  const ALTA = 700;
+  const nS = pos.length / 6;
+  const wP = new Float32Array(nS * 12), wH = new Float32Array(nS * 4), wC = new Float32Array(nS * 12),
+    wF = new Float32Array(nS * 4), wA = new Float32Array(nS * 4), wI = [];
+  for (let k = 0; k < nS; k++) {
+    for (let v = 0; v < 4; v++) {
+      const fine = v & 1, su = v >> 1;
+      wP.set([pos[k * 6 + fine * 3], su * ALTA, pos[k * 6 + fine * 3 + 2]], (k * 4 + v) * 3);
+      wH[k * 4 + v] = su;
+      wC.set(col.slice(k * 6 + fine * 3, k * 6 + fine * 3 + 3), (k * 4 + v) * 3);
+      wF[k * 4 + v] = fase[k * 2 + fine]; wA[k * 4 + v] = forza[k * 2];
+    }
+    const b = k * 4; wI.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+  }
+  const wgeo = new THREE.BufferGeometry();
+  wgeo.setAttribute('position', new THREE.BufferAttribute(wP, 3));
+  wgeo.setAttribute('aH', new THREE.BufferAttribute(wH, 1));
+  wgeo.setAttribute('aColor', new THREE.BufferAttribute(wC, 3));
+  wgeo.setAttribute('aFase', new THREE.BufferAttribute(wF, 1));
+  wgeo.setAttribute('aForza', new THREE.BufferAttribute(wA, 1));
+  wgeo.setIndex(wI);
+  const wmat = new THREE.ShaderMaterial({
+    uniforms: { uTime: shared.uTime },
     vertexShader: /* glsl */`
-      attribute vec3 aColor; attribute float aFase; attribute float aForza;
-      varying vec3 vColor; varying float vFase; varying float vA;
+      attribute float aH; attribute vec3 aColor; attribute float aFase; attribute float aForza;
+      varying float vH; varying vec3 vColor; varying float vFase; varying float vA;
       void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        float d = -mv.z;
-        vColor = aColor; vFase = aFase;
-        float lontano = 1.0 - 0.6 * smoothstep(60000.0, 250000.0, d);
-        vA = aForza * lontano;
-        gl_Position = projectionMatrix * mv;
+        vH = aH; vColor = aColor; vFase = aFase; vA = aForza;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */`
-      uniform float uTime; uniform float uLuce;
-      varying vec3 vColor; varying float vFase; varying float vA;
+      uniform float uTime;
+      varying float vH; varying vec3 vColor; varying float vFase; varying float vA;
       void main() {
-        float lampo = pow(0.5 + 0.5 * sin(vFase * 6.0 - uTime * 0.8), 8.0);
-        float a = vA * uLuce * (0.75 + 0.9 * lampo);
-        gl_FragColor = vec4(vColor * a, a);
+        float lampo = pow(0.5 + 0.5 * sin(vFase * 6.0 - uTime * 0.6), 12.0);
+        float velo = pow(1.0 - vH, 2.5) * (0.22 + 0.35 * lampo);
+        gl_FragColor = vec4(vColor * velo * vA, 1.0);
       }`,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
   });
-  const tende = new THREE.LineSegments(geo, mat);
-  tende.frustumCulled = false;
-  gruppo.add(tende);
+  const parete = new THREE.Mesh(wgeo, wmat);
+  parete.frustumCulled = false;
+  gruppo.add(parete);
+
+  // ---- alla base della parete un filo d'oro di spessore costante sullo schermo
+  const rA = new Float32Array(nS * 12), rB = new Float32Array(nS * 12), rL = new Float32Array(nS * 8),
+    rC = new Float32Array(nS * 12), rP = new Float32Array(nS * 4), rI = [];
+  for (let k = 0; k < nS; k++) {
+    for (let v = 0; v < 4; v++) {
+      rA.set(pos.slice(k * 6, k * 6 + 3), (k * 4 + v) * 3);
+      rB.set(pos.slice(k * 6 + 3, k * 6 + 6), (k * 4 + v) * 3);
+      const fine = v >> 1, lato = v & 1 ? 1 : -1;
+      rL.set([fine, lato], (k * 4 + v) * 2);
+      rC.set(col.slice(k * 6 + fine * 3, k * 6 + fine * 3 + 3), (k * 4 + v) * 3);
+      rP[k * 4 + v] = forza[k * 2];
+    }
+    const b = k * 4; rI.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+  }
+  const rgeo = new THREE.BufferGeometry();
+  rgeo.setAttribute('position', new THREE.BufferAttribute(rA, 3));
+  rgeo.setAttribute('aB', new THREE.BufferAttribute(rB, 3));
+  rgeo.setAttribute('aL', new THREE.BufferAttribute(rL, 2));
+  rgeo.setAttribute('aColor', new THREE.BufferAttribute(rC, 3));
+  rgeo.setAttribute('aForza', new THREE.BufferAttribute(rP, 1));
+  rgeo.setIndex(rI);
+  const rmat = new THREE.ShaderMaterial({
+    uniforms: { uRes: { value: new THREE.Vector2(1, 1) }, uLarg: { value: 2.2 } },
+    vertexShader: /* glsl */`
+      attribute vec3 aB; attribute vec2 aL; attribute vec3 aColor; attribute float aForza;
+      uniform vec2 uRes; uniform float uLarg;
+      varying vec3 vColor; varying float vA; varying float vLato;
+      void main() {
+        vec4 pa = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 pb = projectionMatrix * modelViewMatrix * vec4(aB, 1.0);
+        if (pa.w < 1.0 || pb.w < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        vec2 sa = pa.xy / pa.w * uRes, sb = pb.xy / pb.w * uRes;
+        vec2 dir = normalize(sb - sa + 1e-5), nrm = vec2(-dir.y, dir.x);
+        vec4 p = aL.x > 0.5 ? pb : pa;
+        // i capi si allungano di mezzo spessore: i lati si sovrappongono e l'angolo resta pieno
+        p.xy += (nrm * aL.y + dir * (aL.x > 0.5 ? 1.0 : -1.0)) * uLarg / uRes * p.w;
+        gl_Position = p;
+        vColor = aColor; vA = aForza; vLato = aL.y;
+      }`,
+    fragmentShader: /* glsl */`
+      varying vec3 vColor; varying float vA; varying float vLato;
+      void main() {
+        float x = abs(vLato);
+        float filo = 1.0 - smoothstep(0.35, 1.0, x);
+        vec3 c = mix(vColor, vec3(1.0, 0.94, 0.8), 0.5) * filo * 0.75;
+        gl_FragColor = vec4(c * vA, 1.0);
+      }`,
+    transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+  });
+  const nastro = new THREE.Mesh(rgeo, rmat);
+  nastro.frustumCulled = false;
+  gruppo.add(nastro);
+
+  // ---- scintillio: dentro ogni universo qualche granello d'oro sospeso che respira piano
+  const sP = [], sS = [];
+  for (const p of paesi) {
+    const n = Math.max(3, Math.round(p.R * p.R / 500000));
+    for (let i = 0; i < n; i++) {
+      const r = p.R * 0.85 * Math.sqrt(Math.random()), a = Math.random() * Math.PI * 2;
+      sP.push(p.centro.x + Math.cos(a) * r, (Math.random() - 0.5) * p.R * 0.5, p.centro.z + Math.sin(a) * r);
+      sS.push(Math.random(), Math.random(), 0);
+    }
+  }
+  const sgeo = new THREE.BufferGeometry();
+  sgeo.setAttribute('position', new THREE.Float32BufferAttribute(sP, 3));
+  sgeo.setAttribute('aS', new THREE.Float32BufferAttribute(sS, 3));
+  const smat = new THREE.ShaderMaterial({
+    uniforms: { uTime: shared.uTime, uPx: { value: Math.min(devicePixelRatio || 1, 2) } },
+    vertexShader: /* glsl */`
+      attribute vec3 aS;
+      uniform float uTime; uniform float uPx;
+      varying float vL; varying float vT;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        // respiro lento e morbido: ogni granello si accende e si spegne piano in 8-20 s, ognuno col suo tempo
+        float ph = uTime * (0.05 + 0.075 * aS.y) + aS.x * 6.2832;
+        float lampo = pow(0.5 - 0.5 * cos(ph * 6.2832), 2.0);
+        vL = 0.3 * lampo * lampo;
+        vT = lampo;
+        float vicino = clamp(30000.0 / -mv.z, 0.6, 2.0);
+        gl_PointSize = (4.0 + 6.0 * lampo) * vicino * uPx;
+        if (mv.z > -1.0) gl_PointSize = 0.0;
+      }`,
+    fragmentShader: /* glsl */`
+      varying float vL; varying float vT;
+      void main() {
+        vec2 q = gl_PointCoord * 2.0 - 1.0;
+        float r = length(q);
+        // solo un alone tondo e sfumato, niente raggi
+        float a = exp(-r * r * 4.0) * (1.0 - smoothstep(0.7, 1.0, r)) * vL;
+        vec3 c = mix(vec3(1.0, 0.74, 0.35), vec3(1.0, 0.92, 0.75), vT);
+        gl_FragColor = vec4(c * a, 1.0);
+      }`,
+    transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+  });
+  const scintille = new THREE.Points(sgeo, smat);
+  scintille.frustumCulled = false;
+  // (scintille tolte: vibrano le luci vere)
+
 
   // ---- nomi dei paesi sul cielo
   const strato = document.createElement('div');
@@ -98,7 +218,7 @@ export function costruisciPaesi(P, shared) {
       p.el.style.opacity = op.toFixed(2);
     }
     // da lontanissimo le tende restano un filo; nel cuore di un paese si spengono
-    mat.uniforms.uLuce.value = 1;
+    rmat.uniforms.uRes.value.set(W / 2, Hh / 2);
   }
   return { gruppo, aggiorna, paesi };
 }
