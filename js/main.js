@@ -5,6 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { BaglioreMorbido } from './bagliore.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { store, load, COSMO, fetchJson, startCosmo, addCosmoPersons } from './store.js';
+import { costruisciPaesi, nomePaese, bandiera } from './paesi.js';
 import { computeUniverse, computeCosmo, cosmoGalaxies, raggioGalassia, surnameKey, mulberry32, hashStr } from './layout.js';
 import { initUI } from './ui.js';
 import { t, lang, applyI18n } from './i18n.js';
@@ -40,6 +41,8 @@ composer.addPass(new OutputPass());
 
 const shared = {
   uTime: { value: 0 },
+  uPaese: { value: -1 },     // indice del paese scelto nella tendina (-1 = tutti)
+  uMondo: { value: 1 },      // 1 vicino; da lontanissimo (tutti i paesi) i punti minimi si attenuano
   uYear: { value: 9999 },
   uScale: { value: 1 },
   uFocus: { value: -1 },   // galassia messa a fuoco (-1 = tutte)
@@ -99,16 +102,18 @@ const ringTex = canvasTex(128, (g, s) => {
 const starMat = new THREE.ShaderMaterial({
   uniforms: shared,
   vertexShader: /* glsl */`
-    attribute float aSize; attribute vec3 aColor; attribute float aPulse; attribute float aDeath; attribute float aPhase; attribute float aGal;
+    attribute float aSize; attribute vec3 aColor; attribute float aPulse; attribute float aDeath; attribute float aPhase; attribute float aGal; attribute float aSolo; attribute float aPaese;
+    uniform float uPaese;
     uniform float uTime; uniform float uYear; uniform float uScale; uniform float uFocus; uniform float uFocusEnd; uniform float uFocusMix; uniform float uView;
     uniform float uStelle; uniform float uStelleMin; uniform float uDimStelle; uniform float uEspo;
-    uniform float uBrillio; uniform float uBrillioVel; uniform float uCalo;
+    uniform float uBrillio; uniform float uBrillioVel; uniform float uCalo; uniform float uMondo;
     varying vec3 vColor; varying float vAlpha;
     void main() {
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       float appear = clamp((uYear - aDeath) * 1.5 + 1.0, 0.0, 1.0);
       if (aGal < uFocus - 0.5 || aGal > uFocusEnd + 0.5) appear *= 1.0 - uFocusMix;
       appear *= 1.0 - smoothstep(uView * 0.6, uView, -mv.z);
+      if (uPaese >= 0.0 && aPaese >= 0.0 && abs(aPaese - uPaese) > 0.5) appear = 0.0;
       float tw = 0.92 + 0.08 * sin(uTime * 1.3 + aPhase * 7.0);
       float pulse = aPulse * (0.5 + 0.5 * sin(uTime * 2.2 + aPhase));
       float s = aSize * (tw + pulse * 0.9) * appear * uDimStelle;
@@ -125,7 +130,9 @@ const starMat = new THREE.ShaderMaterial({
       float lont = smoothstep(0.0, uView * 0.6, -mv.z);
       float calo = 1.0 - uCalo * lont;
       float trema = 1.0 + uBrillio * sc * (1.0 - 0.6 * lont);
-      vAlpha = appear * max(k * sqrt(k), uStelleMin) * uStelle * calo * max(trema, 0.0) * uEspo;
+      // le stelle senza famiglia da lontano si fanno da parte: si devono vedere le galassie
+      float solo = 1.0 - aSolo * 0.8 * smoothstep(2500.0, 15000.0, -mv.z);
+      vAlpha = solo * appear * max(k * sqrt(k), uStelleMin * uMondo) * uStelle * calo * max(trema, 0.0) * uEspo;
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */`
@@ -149,31 +156,53 @@ const starMat = new THREE.ShaderMaterial({
 // alone di ogni galassia, tutti in un solo oggetto: più membri = più grande e più luminoso.
 // Si spegne avvicinandosi (lì parlano le stelle) e appare con l'anno della prima morte.
 const haloMat = new THREE.ShaderMaterial({
-  uniforms: { uScale: shared.uScale, uYear: shared.uYear, uFocus: shared.uFocus, uFocusEnd: shared.uFocusEnd, uFocusMix: shared.uFocusMix, uView: shared.uView, uAloni: shared.uAloni },
+  uniforms: { uScale: shared.uScale, uYear: shared.uYear, uFocus: shared.uFocus, uFocusEnd: shared.uFocusEnd, uFocusMix: shared.uFocusMix, uView: shared.uView, uAloni: shared.uAloni, uMondo: shared.uMondo, uPaese: shared.uPaese },
   vertexShader: /* glsl */`
-    attribute float aR; attribute float aLight; attribute float aFirst; attribute vec3 aColor; attribute float aGal;
-    uniform float uScale; uniform float uYear; uniform float uFocus; uniform float uFocusEnd; uniform float uFocusMix; uniform float uView; uniform float uAloni;
-    varying vec3 vColor;
+    attribute float aR; attribute float aLight; attribute float aFirst; attribute vec3 aColor; attribute float aGal; attribute float aPaese; attribute float aM;
+    uniform float uPaese;
+    uniform float uScale; uniform float uYear; uniform float uFocus; uniform float uFocusEnd; uniform float uFocusMix; uniform float uView; uniform float uAloni; uniform float uMondo;
+    varying vec3 vColor; varying float vAng;
     void main() {
+      vAng = fract(sin(aGal * 12.9898) * 43758.5453) * 3.14159;
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       float d = -mv.z;
       float appear = clamp((uYear - aFirst) * 0.6 + 0.2, 0.0, 1.0);
       if (aGal < uFocus - 0.5 || aGal > uFocusEnd + 0.5) appear *= 1.0 - uFocusMix;
+      if (uPaese >= 0.0 && aPaese >= 0.0 && abs(aPaese - uPaese) > 0.5) appear = 0.0;
       float near = clamp((d - aR * 4.0) / (aR * 10.0), 0.0, 1.0);
       float view = 1.0 - smoothstep(uView * 0.6, uView, d);
       near *= step(0.001, view);
-      float px = aR * 2.6 * uScale / max(d, 1.0);
-      gl_PointSize = appear * near > 0.0 ? clamp(px, 1.5 + aLight * 5.0, 256.0) : 0.0;
-      vColor = aColor * aLight * appear * near * uAloni * view;
+      float px = aR * 4.0 * uScale / max(d, 1.0);
+      // più membri = disco più grande: le famiglie piccole restano piccole, le grandi si vedono da lontano
+      float minPx = (2.0 + 24.0 * aLight * aLight) * mix(0.4, 1.0, uMondo);
+      // da lontano le famiglie di poche persone si spengono: restano le galassie che contano
+      // da un paese intero ~30 membri, da un terzo ~4, più vicino tutte
+      float conta = sqrt(aM) * 4000.0 / max(d, 1.0);
+      appear *= smoothstep(0.7, 1.0, conta);
+      gl_PointSize = appear * near > 0.0 ? clamp(px, minPx, 256.0) : 0.0;
+      // un alone più piccolo del minimo: la sua luce si divide sull'area (da lontanissimo)
+      float kp = clamp(px / minPx, 0.0, 1.0);
+      // da lontano la galassia è un piccolo faro: più membri, più grande e più luce
+      vColor = aColor * aLight * appear * near * uAloni * view * mix(uMondo, 1.0, kp * kp) * (1.0 + 2.0 * (1.0 - kp) * uMondo) * mix(aLight * aLight, 1.0, kp);
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */`
-    varying vec3 vColor;
+    varying vec3 vColor; varying float vAng;
     void main() {
-      float d = length(gl_PointCoord - 0.5) * 2.0;
-      if (d > 1.0) discard;
-      float a = exp(-d * d * 6.0) * (1.0 - d);
-      gl_FragColor = vec4(vColor * a, a);
+      // una galassia si riconosce da una stella: disco ovale inclinato, nucleo chiaro, due bracci
+      vec2 q = gl_PointCoord - 0.5;
+      float c = cos(vAng), s = sin(vAng);
+      q = vec2(c * q.x - s * q.y, s * q.x + c * q.y);
+      q.y /= 0.5;
+      float r = length(q) * 2.0;
+      if (r > 1.0) discard;
+      float th = atan(q.y, q.x);
+      float braccio = 0.5 + 0.5 * cos(2.0 * th - 7.0 * r);
+      float disco = exp(-r * r * 2.2) * sqrt(1.0 - r) * (0.35 + 0.85 * braccio) * 0.8;
+      float nucleo = exp(-r * r * 40.0) * 0.7;
+      vec3 col = vColor * disco + mix(vColor, vec3(1.0, 0.95, 0.85) * length(vColor), 0.6) * nucleo;
+      float a = disco + nucleo;
+      gl_FragColor = vec4(col, a);
     }`,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
 });
@@ -215,7 +244,7 @@ scene.add(backdrop);
 const gN = g => g.n ?? g.members.length;   // persone della galassia, anche quelle non ancora scaricate
 // cosmo: galassie fatte una volta, galassia di ogni persona caricata, pezzi già scaricati
 let CG = null, galOfPerson = [];
-let GC = new Float32Array(0), GR = new Float32Array(0); // centri e raggi delle galassie, per i giri veloci
+let GC = new Float32Array(0), GR = new Float32Array(0), GP = new Int16Array(0); // centri e raggi delle galassie, per i giri veloci
 let U = null;              // risultato di computeUniverse
 let uni = null;            // gruppo con gli oggetti del cielo
 let starGeo, starPoints, linesGeo, planetGeo, planetData = [];
@@ -311,20 +340,23 @@ function buildUniverse() {
   } else U = computeUniverse(store.persons, store.edges);
   const n = U.stars.length;
   GC = new Float32Array(U.galaxies.length * 3); GR = new Float32Array(U.galaxies.length);
-  U.galaxies.forEach((g, gi) => { g.center.toArray(GC, gi * 3); GR[gi] = g.R; });
+  GP = new Int16Array(U.galaxies.length);
+  U.galaxies.forEach((g, gi) => { g.center.toArray(GC, gi * 3); GR[gi] = g.R; GP[gi] = g.paese ? ccIdx(g.paese) : -1; });
 
   // --- stelle
   worldPos = new Float32Array(n * 3);
   basePos = new Float32Array(n * 3);
   const from = new Float32Array(n * 3), to = new Float32Array(n * 3);
   const col = new Float32Array(n * 3), size = new Float32Array(n), pulse = new Float32Array(n),
-    death = new Float32Array(n), phase = new Float32Array(n), gal = new Float32Array(n);
+    death = new Float32Array(n), phase = new Float32Array(n), gal = new Float32Array(n), solo = new Float32Array(n), paeseS = new Float32Array(n);
   U.stars.forEach((s, i) => {
     to.set([s.pos.x, s.pos.y, s.pos.z], i * 3);
     const g = U.galaxies[s.galaxy];
     from.set(prevPos.get(s.id) || [g.center.x, g.center.y, g.center.z], i * 3);
     col.set(s.color, i * 3);
     size[i] = s.size; pulse[i] = s.pulse; death[i] = s.deathY; phase[i] = s.phase; gal[i] = s.galaxy;
+    solo[i] = (g.n || g.members?.length || 1) <= 1 ? 1 : 0;
+    paeseS[i] = g.paese ? ccIdx(g.paese) : -1;
   });
   basePos.set(from);
   anim = { from, to, t0: clock.getElapsedTime() };
@@ -336,6 +368,8 @@ function buildUniverse() {
   starGeo.setAttribute('aDeath', new THREE.BufferAttribute(death, 1));
   starGeo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
   starGeo.setAttribute('aGal', new THREE.BufferAttribute(gal, 1));
+  starGeo.setAttribute('aSolo', new THREE.BufferAttribute(solo, 1));
+  starGeo.setAttribute('aPaese', new THREE.BufferAttribute(paeseS, 1));
   evid = []; applyEvid();
   starPoints = new THREE.Points(starGeo, starMat);
   starPoints.frustumCulled = false;
@@ -404,19 +438,26 @@ function buildUniverse() {
   planets.frustumCulled = false;
   uni.add(planets);
 
-  // --- aloni di tutte le galassie (un solo oggetto)
-  const G = U.galaxies.length;
+  // --- aloni delle galassie (un solo oggetto). Le persone sole hanno già la loro stella: niente alone.
+  const multi = [];
+  U.galaxies.forEach((g, gi) => { if (gN(g) > 1) multi.push(gi); });
+  galMulti = multi;
+  const G = multi.length;
   const hp = new Float32Array(G * 3), hr = new Float32Array(G), hl = new Float32Array(G), hf = new Float32Array(G), hc = new Float32Array(G * 3);
+  const hg = new Float32Array(G), hpa = new Float32Array(G), hm = new Float32Array(G);
   const maxM = U.galaxies.reduce((a, g) => Math.max(a, gN(g)), 1);
   const hcol = new THREE.Color();
-  U.galaxies.forEach((g, gi) => {
-    const m = gN(g);
-    hp.set([g.center.x, g.center.y, g.center.z], gi * 3);
-    hr[gi] = g.R;
-    hl[gi] = m === 1 ? 0.12 : 0.25 + 0.75 * Math.log(m) / Math.log(Math.max(maxM, 2));
-    hf[gi] = g.first;
-    hcol.setHSL(g.hue, 0.5, 0.55).lerp(new THREE.Color(1, 0.85, 0.6), 0.35);
-    hc.set([hcol.r, hcol.g, hcol.b], gi * 3);
+  multi.forEach((gi, k) => {
+    const g = U.galaxies[gi], m = gN(g);
+    hp.set([g.center.x, g.center.y, g.center.z], k * 3);
+    hr[k] = g.R;
+    hl[k] = 0.35 + 0.65 * Math.log(m) / Math.log(Math.max(maxM, 2));
+    hf[k] = g.first;
+    hg[k] = gi;
+    hm[k] = m;
+    hpa[k] = g.paese ? ccIdx(g.paese) : -1;
+    hcol.setHSL(g.hue, 0.55, 0.55).lerp(new THREE.Color(1, 0.85, 0.6), 0.25);
+    hc.set([hcol.r, hcol.g, hcol.b], k * 3);
   });
   const haloGeo = new THREE.BufferGeometry();
   haloGeo.setAttribute('position', new THREE.BufferAttribute(hp, 3));
@@ -424,7 +465,9 @@ function buildUniverse() {
   haloGeo.setAttribute('aLight', new THREE.BufferAttribute(hl, 1));
   haloGeo.setAttribute('aFirst', new THREE.BufferAttribute(hf, 1));
   haloGeo.setAttribute('aColor', new THREE.BufferAttribute(hc, 3));
-  haloGeo.setAttribute('aGal', new THREE.BufferAttribute(Float32Array.from({ length: G }, (_, i) => i), 1));
+  haloGeo.setAttribute('aGal', new THREE.BufferAttribute(hg, 1));
+  haloGeo.setAttribute('aPaese', new THREE.BufferAttribute(hpa, 1));
+  haloGeo.setAttribute('aM', new THREE.BufferAttribute(hm, 1));
   const halos = new THREE.Points(haloGeo, haloMat);
   halos.frustumCulled = false;
   uni.add(halos);
@@ -648,7 +691,16 @@ function project(v) {
 }
 
 // galassie vicine alla camera: solo le loro stelle vengono controllate (con 100.000 stelle conta)
+// rifatto al massimo ogni 150 ms o se la camera si è spostata: scorrere tutte le galassie a ogni fotogramma rallenta
+const vicineCache = new Map();
 function galaxiesNear(maxD) {
+  const c = camera.position, ora = performance.now(), v = vicineCache.get(maxD);
+  if (v && ora - v.t < 150 && c.distanceToSquared(v.p) < (maxD * 0.1) ** 2) return v.out;
+  const out = galaxiesNearCalc(maxD);
+  vicineCache.set(maxD, { t: ora, p: c.clone(), out });
+  return out;
+}
+function galaxiesNearCalc(maxD) {
   const out = [], c = camera.position, G = GR.length;
   for (let gi = 0; gi < G; gi++) {
     const dx = GC[gi * 3] - c.x, dy = GC[gi * 3 + 1] - c.y, dz = GC[gi * 3 + 2] - c.z;
@@ -757,6 +809,34 @@ function updateMira() {
   miraGeo.setDrawRange(0, n);
 }
 
+let galScelta = [], galSceltaT = 0;
+function scegliNomiGalassie(focused) {
+  if (focused && focusA === focusB) return [];
+  PV.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  const e = PV.elements, c = camera.position;
+  const f = innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const out = [], lista = focused ? null : galMulti;
+  const n = focused ? focusB - focusA + 1 : lista.length;
+  for (let k = 0; k < n; k++) {
+    const gi = focused ? focusA + k : lista[k];
+    const px = GC[gi * 3], py = GC[gi * 3 + 1], pz = GC[gi * 3 + 2];
+    const w = e[3] * px + e[7] * py + e[11] * pz + e[15];
+    if (w <= 1) continue;
+    const sx = (e[0] * px + e[4] * py + e[8] * pz + e[12]) / w, sy = (e[1] * px + e[5] * py + e[9] * pz + e[13]) / w;
+    if (sx < -1.05 || sx > 1.05 || sy < -1.05 || sy > 1.05) continue;
+    const g = U.galaxies[gi], m = gN(g);
+    if (m < 2 || !galDelPaese(gi)) continue;
+    const d = Math.hypot(px - c.x, py - c.y, pz - c.z);
+    // peso sullo schermo: cresce con i membri, cala con la distanza
+    const peso = Math.sqrt(m) * f / d;
+    if (peso < 0.04) continue;
+    const vic = Math.min(1, Math.max(0, (d - g.R * 2.2) / (g.R * 2)));
+    const op = Math.min(1, 0.35 + peso / 0.2) * vic * galaxyAppear(g);
+    if (op >= 0.05) out.push([gi, op, peso]);
+  }
+  out.sort((a, b) => b[2] - a[2]);
+  return out.slice(0, 120);
+}
 function updateLabels() {
   const NEAR = 48;
   const cand = [];
@@ -811,40 +891,34 @@ function updateLabels() {
   }
   for (; k < starLabels.length; k++) starLabels[k].style.display = 'none';
 
+  // nomi delle galassie: in ogni zona i cognomi che sullo schermo pesano di più (più membri, più vicine).
+  // La scelta si rifà 5 volte al secondo; la posizione segue la camera a ogni fotogramma.
+  const ora = performance.now();
+  if (ora - galSceltaT > 200) { galSceltaT = ora; galScelta = scegliNomiGalassie(focused); }
   let gk = 0;
-  const gc = [];
-  const reachMax = controls.maxDistance * 1.3;
-  const cp = camera.position;
-  // a fuoco su un cluster restano i nomi delle sue galassie, per spostarsi dall'una all'altra
-  for (let gi = focused ? focusA : 0, gEnd = focused ? focusB + 1 : GR.length; gi < gEnd; gi++) {
-    if (focused && focusA === focusB) break;
-    const d = Math.hypot(GC[gi * 3] - cp.x, GC[gi * 3 + 1] - cp.y, GC[gi * 3 + 2] - cp.z);
-    if (d > reachMax) continue;
-    const g = U.galaxies[gi], m = gN(g);
-    // più membri = nome visibile da più lontano
-    const reach = m === 1 ? 160 : Math.min(reachMax, 250 + 220 * Math.sqrt(m));
-    if (d > reach) continue;
-    const far = Math.min(1, (reach - d) / (reach * 0.3));
-    const op = Math.min(1, Math.max(0, (d - g.R * 2.2) / (g.R * 2))) * far * galaxyAppear(g);
-    if (op >= 0.03) gc.push([gi, op, d / Math.sqrt(m)]);
-  }
-  gc.sort((a, b) => a[2] - b[2]);
-  gc.slice(0, 28).forEach(([gi, op]) => {
+  const presi = [];
+  for (const [gi, op] of galScelta) {
+    if (gk >= 40) break;
     const g = U.galaxies[gi];
     const sp = project(g.center);
-    if (!sp) return;
+    if (!sp) continue;
+    const size = Math.min(2, 0.85 + 0.12 * Math.log2(gN(g)));
+    const w = (g.name.length * 8 + 30) * size, h = 22 * size, x0 = sp[0] - w / 2, y0 = sp[1] + 10;
+    if (y0 < 115 || y0 + h > innerHeight - 90 || (x0 < 320 && y0 + h > innerHeight - 190) || (x0 < 460 && y0 < 190)) continue;
+    if (presi.some(q => x0 < q[0] + q[2] && q[0] < x0 + w && y0 < q[1] + q[3] && q[1] < y0 + h)) continue;
+    presi.push([x0, y0, w, h]);
     const el = poolLabel(galaxyLabels, gk++, 'galaxy-label');
     const label = g.name + '|' + gN(g) + '|' + (g.sub || '');
     if (el._id !== label) {
       el._id = label;
-      el.innerHTML = gN(g) > 1 ? `${esc(g.name)}<small>${g.sub ? g.sub + ' · ' : ''}${t('stars', { n: gN(g) })}</small>` : esc(g.name);
+      el.innerHTML = `${esc(g.name)}<small>${g.sub ? g.sub + ' · ' : ''}${t('stars', { n: gN(g) })}</small>`;
     }
     el._onClick = () => app.flyToGalaxy(gi);
     el.style.display = '';
     el.style.opacity = op;
-    el.style.fontSize = Math.min(2, 0.85 + 0.12 * Math.log2(gN(g))) + 'em';
-    el.style.transform = `translate(-50%, 0) translate(${sp[0]}px, ${sp[1] + 14}px)`;
-  });
+    el.style.fontSize = size + 'em';
+    el.style.transform = `translate(-50%, 0) translate(${sp[0]}px, ${sp[1] + 10}px)`;
+  }
   for (; gk < galaxyLabels.length; gk++) galaxyLabels[gk].style.display = 'none';
 }
 
@@ -884,6 +958,12 @@ function updateCamera(t) {
 // zoomando su una galassia le altre si spengono e restano i nomi di tutti i suoi membri;
 // allontanandosi molto (o con "Tutto il cielo") torna il cielo intero
 let focusGal = -1, focusA = -1, focusB = -1;
+// paesi: indice per codice, e il paese scelto nella tendina (-1 = tutti)
+const ccMappa = new Map();
+function ccIdx(cc) { if (!ccMappa.has(cc)) ccMappa.set(cc, ccMappa.size); return ccMappa.get(cc); }
+let paeseScelto = -1;
+let galMulti = [];                     // galassie con più di una persona (le sole hanno solo la stella)
+const galDelPaese = gi => paeseScelto < 0 || !U.galaxies[gi].paese || ccIdx(U.galaxies[gi].paese) === paeseScelto;
 const inFocus = gi => gi >= focusA && gi <= focusB;
 function setFocus(gi) {
   focusGal = gi;
@@ -955,27 +1035,43 @@ function updateYearRange() {
 // galassie il cui disco sullo schermo tocca il punto (x, y): [indice, distanza dalla camera].
 // Giro su array semplici: con mezzo milione di galassie project() di three sarebbe troppo lento.
 const PV = new THREE.Matrix4();
+let gaCache = null;
 function galaxiesAt(x, y, pad) {
+  // stessa domanda nello stesso istante (stella + galassia sotto il mouse): una sola passata
+  const now = performance.now();
+  if (gaCache && gaCache.x === x && gaCache.y === y && gaCache.pad >= pad && now - gaCache.t < 40 && gaCache.cam.equals(camera.matrixWorld)) return gaCache.out;
   PV.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   const e = PV.elements, c = camera.position, W = innerWidth, H = innerHeight, out = [];
   const h = H / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const only = focusGal >= 0 && shared.uFocusMix.value > 0.5;
+  const ps = paeseScelto, cx = c.x, cy = c.y, cz = c.z;
+  const e0 = e[0], e4 = e[4], e8 = e[8], e12 = e[12], e1 = e[1], e5 = e[5], e9 = e[9], e13 = e[13], e3 = e[3], e7 = e[7], e11 = e[11], e15 = e[15];
+  // coordinate del mouse in NDC: il confronto si fa lì, senza divisioni inutili
+  const nx = x / W * 2 - 1, ny = 1 - y / H * 2, kx = 2 / W, ky = 2 / H;
   for (let gi = only ? focusA : 0, G = only ? focusB + 1 : GR.length; gi < G; gi++) {
-    const px = GC[gi * 3], py = GC[gi * 3 + 1], pz = GC[gi * 3 + 2];
-    const w = e[3] * px + e[7] * py + e[11] * pz + e[15];
+    const j = gi * 3, px = GC[j], py = GC[j + 1], pz = GC[j + 2];
+    const w = e3 * px + e7 * py + e11 * pz + e15;
     if (w <= 0) continue;
-    const sx = ((e[0] * px + e[4] * py + e[8] * pz + e[12]) / w + 1) / 2 * W;
-    const sy = (1 - (e[1] * px + e[5] * py + e[9] * pz + e[13]) / w) / 2 * H;
-    const d = Math.max(1, Math.hypot(px - c.x, py - c.y, pz - c.z));
+    const dx = px - cx, dy = py - cy, dz = pz - cz;
+    const d = Math.max(1, Math.sqrt(dx * dx + dy * dy + dz * dz));
     const rad = (GR[gi] + 3) * h / d + pad;
-    if (Math.abs(sx - x) < rad && Math.abs(sy - y) < rad && Math.hypot(sx - x, sy - y) < rad) out.push([gi, d]);
+    const ox = ((e0 * px + e4 * py + e8 * pz + e12) / w - nx) / kx;
+    if (ox > rad || ox < -rad) continue;
+    const oy = ((e1 * px + e5 * py + e9 * pz + e13) / w - ny) / ky;
+    if (oy > rad || oy < -rad || ox * ox + oy * oy > rad * rad) continue;
+    if (ps >= 0 && GP[gi] >= 0 && GP[gi] !== ps) continue;
+    out.push([gi, d]);
   }
+  gaCache = { x, y, pad, t: now, cam: camera.matrixWorld.clone(), out };
   return out;
 }
-/** La galassia più vicina sotto il mouse, o -1. */
+/** La galassia più vicina sotto il mouse, o -1. Una famiglia (più persone) vince su una persona sola. */
 function galaxyUnder(x, y) {
   let best = -1, bestD = Infinity;
-  for (const [gi, d] of galaxiesAt(x, y, 10)) if (d < bestD) { bestD = d; best = gi; }
+  for (const [gi, d] of galaxiesAt(x, y, 10)) {
+    const dd = gN(U.galaxies[gi]) > 1 ? d * 0.001 : d;
+    if (dd < bestD) { bestD = dd; best = gi; }
+  }
   return best;
 }
 function pickStar(x, y) {
@@ -1022,17 +1118,25 @@ function pivotAt(x, y, minD = controls.minDistance) {
 // la rotella non si blocca mai: avvicinandosi al perno la corsa rallenta, quindi quando è più vicino
 // di AVANTI il perno passa più avanti lungo lo sguardo e si continua ad attraversare lo spazio
 const AVANTI = 30;
+let suStella = false; // l'ultima rotella aveva una stella sotto il mouse: ci si può fermare vicino
 function keepAhead() {
-  if (flight || camera.position.distanceTo(controls.target) >= AVANTI) return;
+  if (flight) return;
+  const d = camera.position.distanceTo(controls.target);
+  // senza una stella sotto il mouse non c'è niente su cui fermarsi: il perno resta lontano e si attraversa
+  const avanti = suStella ? 8 : Math.max(AVANTI, 150);
+  if (d >= avanti) return;
   camera.getWorldDirection(fwd);
-  controls.target.copy(camera.position).addScaledVector(fwd, AVANTI);
+  controls.target.copy(camera.position).addScaledVector(fwd, avanti);
 }
 let lastWheel = null;
 renderer.domElement.addEventListener('wheel', e => {
-  if (e.deltaY < 0) keepAhead();
-  if (lastWheel && Math.hypot(e.clientX - lastWheel[0], e.clientY - lastWheel[1]) < 4 && performance.now() - lastWheel[2] < 600) { lastWheel[2] = performance.now(); return; }
-  lastWheel = [e.clientX, e.clientY, performance.now()];
-  pivotAt(e.clientX, e.clientY, e.deltaY < 0 ? AVANTI : controls.minDistance);
+  const now = performance.now();
+  if (!(lastWheel && Math.hypot(e.clientX - lastWheel[0], e.clientY - lastWheel[1]) < 4 && now - lastWheel[2] < 600)) {
+    lastWheel = [e.clientX, e.clientY, now];
+    suStella = e.deltaY < 0 && !flight && pickStar(e.clientX, e.clientY) >= 0;
+    if (e.deltaY < 0) keepAhead();
+    pivotAt(e.clientX, e.clientY, e.deltaY < 0 ? (suStella ? 8 : 150) : controls.minDistance);
+  } else { lastWheel[2] = now; if (e.deltaY < 0) keepAhead(); }
 }, { capture: true, passive: true });
 renderer.domElement.addEventListener('pointerdown', e => {
   if (e.button === 2 || e.button === 1 || e.shiftKey || e.ctrlKey || e.metaKey) pivotAt(e.clientX, e.clientY);
@@ -1047,21 +1151,23 @@ let down = null;
 renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+  // una galassia ancora chiusa si apre al clic: solo allora compaiono i suoi membri
+  const gi = COSMO ? galaxyUnder(e.clientX, e.clientY) : -1;
+  if (gi >= 0 && gN(U.galaxies[gi]) > 1 && !U.galaxies[gi].loaded && U.galaxies[gi].pezzo !== undefined) return app.flyToGalaxy(gi);
   const i = pickStar(e.clientX, e.clientY);
   if (i >= 0) return app.select(U.stars[i].id);
   if (!COSMO) return;
-  const gi = galaxyUnder(e.clientX, e.clientY);
   if (gi >= 0 && ((!U.galaxies[gi].loaded && U.galaxies[gi].pezzo !== undefined) || (focusA !== focusB && inFocus(gi)))) app.flyToGalaxy(gi);
 });
 let moveQueued = false;
 renderer.domElement.addEventListener('pointermove', e => {
   if (moveQueued) return;
   moveQueued = true;
-  requestAnimationFrame(() => {
+  setTimeout(() => {
     moveQueued = false;
     hovered = pickStar(e.clientX, e.clientY);
     renderer.domElement.style.cursor = hovered >= 0 ? 'pointer' : '';
-  });
+  }, 100);
 });
 
 addEventListener('resize', () => {
@@ -1103,7 +1209,7 @@ const app = {
   /** Accende più persone insieme (omonimi trovati dalla ricerca); senza argomenti le spegne. */
   evidenzia(ids = []) { evidIds = new Set(ids); applyEvid(); },
   overview() {
-    selected = -1; setFocus(-1); app.evidenzia();
+    selected = -1; setFocus(-1); app.evidenzia(); scegliPaese('');
     const box = new THREE.Box3();
     U.galaxies.forEach(g => box.expandByPoint(g.center));
     const sphere = box.getBoundingSphere(new THREE.Sphere());
@@ -1119,6 +1225,7 @@ const app = {
    * Cosmo: scarica le persone di un cognome (tutte le galassie del suo cluster) e le mette in cielo.
    * Ritorna true se qualcosa è cambiato.
    */
+  volaPaese,
   async loadGalaxy(gi) {
     const g = CG?.galaxies[gi];
     if (!g || g.loaded || g.pezzo === undefined) return false;
@@ -1134,6 +1241,34 @@ function updateViewShift() {
   else viewShift += (viewShiftTarget - viewShift) * 0.08;
   if (viewShift === 0) camera.clearViewOffset();
   else camera.setViewOffset(innerWidth, innerHeight, viewShift, 0, innerWidth, innerHeight);
+}
+
+// ------------------------------------------------------------------ un universo per paese
+let mondo = null;
+/** Sceglie un paese: le stelle e le galassie degli altri si nascondono (cc vuoto = tutti). */
+function scegliPaese(cc) {
+  paeseScelto = cc ? ccIdx(cc) : -1;
+  shared.uPaese.value = paeseScelto;
+  galSceltaT = 0;
+  const sel = document.getElementById('paese');
+  if (sel && sel.value !== (cc || '')) sel.value = cc || '';
+}
+function volaPaese(cc) {
+  const p = mondo?.paesi.find(x => x.cc === cc);
+  if (!p) return;
+  scegliPaese(cc);
+  selected = -1; setFocus(-1); app.evidenzia();
+  flyTo(p.centro, p.R * 2.4, 2.4);
+}
+/** La tendina dei paesi in alto: i più popolosi prima. */
+function sceltaPaese() {
+  const sel = document.getElementById('paese');
+  if (!sel) return;
+  const fmt = n => n.toLocaleString();
+  sel.replaceChildren(new Option(t('country_pick'), ''), ...mondo.paesi.slice().sort((a, b) => b.n - a.n)
+    .map(p => new Option(`${bandiera(p.cc)} ${p.nome} · ${fmt(p.n)}`, p.cc)));
+  sel.hidden = false;
+  sel.addEventListener('change', () => { if (sel.value) volaPaese(sel.value); else app.overview(); sel.blur(); });
 }
 
 // ------------------------------------------------------------------ cosmo a pezzi
@@ -1188,6 +1323,7 @@ if (COSMO) {
   const [E, P] = await Promise.all([fetchJson('data/cosmo/entita.json', prog(0)), fetchJson('data/cosmo/posizioni.json', prog(1))]);
   caricamento(t('loading_light', { n: E.galassie.length + E.singoli.length }), 0.92); await pausa();
   CG = cosmoGalaxies(E, P.pos);
+  if (P.paesi) { mondo = costruisciPaesi(P, shared); scene.add(mondo.gruppo); sceltaPaese(); }
   startCosmo(E);
   galOfPerson = E.singoli.map((_, s) => E.galassie.length ? CG.galaxies.length - E.singoli.length + s : s);
   caricamento(t('loading_draw'), 0.96); await pausa();
@@ -1240,6 +1376,7 @@ setInterval(() => {
 async function apriDalLink() {
   const q = new URLSearchParams(location.search);
   const persona = q.get('persona'), galassia = q.get('galassia'), vista = q.get('vista'), anno = q.get('anno');
+  if (q.get('paese') && !persona && !galassia && !vista) return setTimeout(() => volaPaese(q.get('paese').toUpperCase()), 2300);
   if (!persona && !galassia && !vista) return;
   const chiave = q.get('cognome') || (galassia?.startsWith('cognome:') ? galassia.slice(8).split('#')[0] : null);
   if (COSMO && chiave) {
@@ -1279,9 +1416,11 @@ renderer.setAnimationLoop(() => {
   updateFocus();
   // limite di vista: da vicino si vede il quartiere, da lontano tutto
   shared.uView.value = Math.max(2500, camera.position.distanceTo(controls.target) * 2.2);
+  shared.uMondo.value = Math.min(1, Math.max(0.06, 30000 / camera.position.distanceTo(controls.target)));
   updateViewShift();
   controls.update();
   updateLabels();
+  mondo?.aggiorna(camera);
   if (U) updateMira();
   updateEspo();
   composer.render();

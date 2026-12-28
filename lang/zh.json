@@ -104,5 +104,8 @@
  "storage_full": "浏览器存储已满（照片占用很多空间）。原型将所有内容保存在本地：请尝试更小的照片。",
  "language": "语言",
  "source": "来源: {s}.",
- "family_of": "{name} 家族"
+ "family_of": "{name} 家族",
+ "country_unknown": "未知国家",
+ "country_pick": "🌍 国家…",
+ "country_title": "飞往一个国家"
 }

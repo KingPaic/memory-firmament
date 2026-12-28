@@ -5,6 +5,7 @@ import {
 } from './store.js';
 import { anniversaryOffset, parseDate, hashStr, surnameKey } from './layout.js';
 import { openMeadow } from './prato.js';
+import { nomePaese, bandiera } from './paesi.js';
 import { t, lang } from './i18n.js';
 
 const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -263,12 +264,15 @@ export function initUI(app) {
     const C = app.cosmo;
     if (C) {
       // un cognome = una voce, anche se è un cluster di più galassie
-      if (!galIdx) galIdx = [...C.perChiave].map(([key, ids]) => ({ gi: ids[0], key, m: ids.reduce((s, g) => s + C.galaxies[g].n, 0) }))
+      if (!galIdx) galIdx = [...C.perChiave].map(([key, ids]) => ({ gi: ids[0], key: key.split('@')[0], m: ids.reduce((s, g) => s + C.galaxies[g].n, 0) }))
         .sort((a, b) => b.m - a.m);
     } else galIdx = U.galaxies.map((g, gi) => ({ gi, key: g.key.startsWith('cognome:') ? g.key.slice(8) : norm(g.name), m: nG(g) }))
       .sort((a, b) => b.m - a.m);
   }
-  const galLabel = (gi, m) => `${app.universe.galaxies[gi].name} · ${t('stars', { n: m })}`;
+  const galLabel = (gi, m) => {
+    const g = app.universe.galaxies[gi];
+    return `${g.name}${g.paese ? ` · ${bandiera(g.paese)} ${nomePaese(g.paese)}` : ''} · ${t('stars', { n: m })}`;
+  };
   function matches(q, max = 12) {
     indexes();
     const out = [];
@@ -322,7 +326,7 @@ export function initUI(app) {
     // nome e cognome: si scarica la galassia del cognome, poi si cerca il nome intero
     if (C && /\s/.test(q)) {
       const k = surnameKey(search.value.trim());
-      if (C.perChiave.has(k)) await app.caricaCognome(k);
+      await Promise.all((C.perCognome.get(k) || []).map(c => app.caricaCognome(c)));
     }
     const hit = trova(q);
     const U = app.universe;

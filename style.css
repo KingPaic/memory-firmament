@@ -158,3 +158,10 @@ input, textarea, #panel .bio, #panel .memory p { user-select: text; -webkit-user
 #lingua .lang-menu[hidden] { display: none; }
 #lingua .lang-menu button { display: flex; align-items: center; gap: 10px; justify-content: flex-start; border: 0; text-align: left; }
 #lingua .lang-menu button.on { background: rgba(255,255,255,.1); }
+
+/* un universo per paese */
+#paese { border-radius: 999px; padding: 6px 10px; background: var(--glass); backdrop-filter: blur(10px); color: inherit; max-width: 200px; }
+#paese option { background: #0b0e1c; }
+#nomi-paesi { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+.nome-paese { position: absolute; left: 0; top: 0; white-space: nowrap; color: #e8ecff; letter-spacing: .08em;
+  text-shadow: 0 0 10px rgba(120,170,255,.75), 0 0 2px #000; font-weight: 300; will-change: transform; }

@@ -18,7 +18,8 @@ import sys
 import unicodedata
 from collections import Counter, defaultdict
 
-from common import DATA, write_json
+from common import DATA, ROOT, write_json
+from paesi import codice
 from firmamento import norm_date, year_of, PAESI, legami_gnd, legami_wikidata, surname_key, PARTICELLE, EPITETI, ARTICOLI
 
 csv.field_size_limit(1 << 30)
@@ -49,6 +50,27 @@ def anno(d):
     return y if y is not None else 0
 
 
+def necrologi(people):
+    """Necrologi italiani di scrap/memoriesbooks.csv (solo in locale, la cartella scrap non si pubblica)."""
+    f = os.path.join(ROOT, 'scrap', 'memoriesbooks.csv')
+    if not os.path.exists(f) or '--senza-necrologi' in sys.argv:
+        return 0
+    iso = lambda d: '-'.join(reversed(d.split('/'))) if re.match(r'^\d{2}/\d{2}/\d{4}$', d or '') else ''
+    n = 0
+    with open(f, encoding='utf-8') as fh:
+        for r in csv.DictReader(fh):
+            death = iso(r['data_morte'])
+            nome = r['nome'].strip()
+            if not death or not nome:
+                continue
+            birth = iso(r['data_nascita'])
+            if birth == death:
+                birth = ''
+            people.append([f"mb-{r['id']}", nome, birth, death, r['luogo_morte'] or r['luogo_nascita'] or 'Italia', 'IT'])
+            n += 1
+    return n
+
+
 def main():
     people, per_qid, per_gnd = [], {}, {}
     with open(os.path.join(DATA, 'unite_persone.csv'), encoding='utf-8') as fh:
@@ -63,22 +85,27 @@ def main():
             pid = f'wd-{q}' if q else (f'gnd-{g}' if g else f'unite-{i}')
             if q: per_qid[q] = pid
             if g: per_gnd[g] = pid
-            people.append([pid, nome, norm_date(r['nascita']) or '', death, r.get('luogo') or PAESI.get(r['paese'], r['paese']) or ''])
+            people.append([pid, nome, norm_date(r['nascita']) or '', death, r.get('luogo') or PAESI.get(r['paese'], r['paese']) or '', codice(r['paese'])])
+    print(f'{necrologi(people)} necrologi italiani', flush=True)
     edges = list(dict.fromkeys(legami_gnd(per_gnd) + legami_wikidata(per_qid)))
     print(f'{len(people)} persone, {len(edges)} legami', flush=True)
 
+    # una galassia per cognome e paese: 'bach@DE'; ogni paese è un universo
     fam = defaultdict(list)
+    paesi = Counter()
     for p in people:
+        cc = p.pop()
+        paesi[cc] += 1
         k = surname_key(p[1])
-        fam[k].append(p)
+        fam[(k, cc)].append(p)
     del people
     riga = lambda p: p
 
     galassie, singoli, dove = [], [], {}   # dove: id persona -> numero del pezzo (-1 = singolo)
     for k in list(fam):
-        if len(fam[k]) == 1 or k.startswith('~'):
+        if len(fam[k]) == 1 or k[0].startswith('~'):
             for p in fam.pop(k):
-                singoli.append(riga(p)); dove[p[0]] = -1
+                singoli.append(riga(p) + [k[1]]); dove[p[0]] = -1
     for f in glob.glob(os.path.join(OUT, 'p', '*.json')):
         os.remove(f)
     os.makedirs(os.path.join(OUT, 'p'), exist_ok=True)
@@ -97,8 +124,9 @@ def main():
         write_json(os.path.join(OUT, 'p', f'{n_pezzo:04d}.json'), {'persone': pezzo, 'legami': E})
         pezzo, persone_pezzo, n_pezzo = {}, 0, n_pezzo + 1
 
-    for k in sorted(fam):
-        mem = sorted(fam[k], key=lambda p: (anno(p[3]), p[0]))
+    for kc in sorted(fam):
+        k = kc[0] + '@' + kc[1]
+        mem = sorted(fam[kc], key=lambda p: (anno(p[3]), p[0]))
         if persone_pezzo and persone_pezzo + len(mem) > PEZZO:
             chiudi()
         pezzo[k] = [riga(p) for p in mem]; persone_pezzo += len(mem)
@@ -120,7 +148,7 @@ def main():
     E1 = [[t, x, y] for t, x, y in edges if dove.get(x) == -1 and dove.get(y) == -1]
     write_json(os.path.join(OUT, 'entita.json'), {
         'fonte': 'Cross-verified database (Laouenan et al. 2022) + Pantheon, MIT Media Lab + GND, Deutsche Nationalbibliothek (CC0) + Wikidata (CC0)',
-        'galassie': galassie, 'singoli': singoli, 'legami': E1})
+        'paesi': paesi.most_common(), 'galassie': galassie, 'singoli': singoli, 'legami': E1})
     nc = sum(1 for g in galassie if len(g) > 7)
     print(f'entita.json: {len(galassie)} galassie ({nc} cluster, {sum(len(g[7]) for g in galassie if len(g) > 7)} galassie nei cluster), '
           f'{len(singoli)} singoli, {len(E1)} legami fra singoli; {n_pezzo} pezzi')

@@ -131,5 +131,8 @@
  "storage_full": "El almacenamiento del navegador está lleno (las fotos ocupan mucho). El prototipo guarda todo en local: prueba con una foto más pequeña.",
  "language": "Idioma",
  "source": "Fuente: {s}.",
- "family_of": "Familia {name}"
+ "family_of": "Familia {name}",
+ "country_unknown": "País desconocido",
+ "country_pick": "🌍 País…",
+ "country_title": "Volar a un país"
 }

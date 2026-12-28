@@ -405,7 +405,7 @@ const raggioCluster = sub => 1.6 * Math.sqrt(sub.reduce((s, x) => s + raggioGala
  * I singoli sono le prime S persone di store.persons, una galassia di una stella ciascuno.
  */
 export function cosmoGalaxies(E, pos) {
-  const out = [], perChiave = new Map();
+  const out = [], perChiave = new Map(), perCognome = new Map();
   const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
   const base = (key, i, rnd) => ({
     key, members: [], sectors: [], arms: 2 + Math.floor(rnd() * 3), hue: rnd(),
@@ -435,14 +435,19 @@ export function cosmoGalaxies(E, pos) {
       });
     }
     perChiave.set(k, ids);
+    // lo stesso cognome in più paesi: 'bach' -> ['bach@DE', 'bach@US', ...]
+    const cg = k.split('@')[0];
+    if (!perCognome.has(cg)) perCognome.set(cg, []);
+    perCognome.get(cg).push(k);
+    for (const gi of ids) out[gi].paese = k.split('@')[1] || 'XX';
   });
   const G = E.galassie.length;
   E.singoli.forEach((p, s) => {
     const rnd = mulberry32(hashStr('galassia:stella:' + p[0]));
     const y = parseInt(p[3], 10);
-    out.push(Object.assign(base('stella:' + p[0], G + s, rnd), { name: p[1], n: 1, R: 3, first: y, latest: y, members: [s], singolo: s }));
+    out.push(Object.assign(base('stella:' + p[0], G + s, rnd), { name: p[1], n: 1, R: 3, first: y, latest: y, members: [s], singolo: s, paese: p[5] || 'XX' }));
   });
-  return { galaxies: out, perChiave };
+  return { galaxies: out, perChiave, perCognome };
 }
 
 /** Come computeUniverse, ma le galassie (e dove stanno) sono già fatte: qui solo le persone caricate. */

@@ -31,54 +31,131 @@ const anno = d => { const m = /^-?\d+/.exec(d || ''); return m ? +m[0] : 2000; }
 const raggio = m => 6 + 5 * Math.sqrt(m);
 const raggioCluster = sub => 1.6 * Math.sqrt(sub.reduce((s, x) => s + raggio(x[2]) ** 2, 0));
 
-// entità: [chiave, raggio, media, seme]
+// entità: [chiave, raggio, media, seme, paese]
 const ent = [];
-E.galassie.forEach(g => ent.push({ R: g.length > 7 ? raggioCluster(g[7]) : raggio(g[2]), media: g[5], seme: 'cognome:' + g[0] }));
-E.singoli.forEach(p => ent.push({ R: 3, media: anno(p[3]), seme: 'stella:' + p[0] }));
+E.galassie.forEach(g => ent.push({ R: g.length > 7 ? raggioCluster(g[7]) : raggio(g[2]), media: g[5], seme: 'cognome:' + g[0], cc: g[0].split('@')[1] || 'XX' }));
+E.singoli.forEach(p => ent.push({ R: 3, media: anno(p[3]), seme: 'stella:' + p[0], cc: p[5] || 'XX' }));
 const N = ent.length;
 console.log(N + ' entità');
 
+// ------------------------------------------------------------ un universo per paese, sulla mappa
+const CENTRI = JSON.parse(fs.readFileSync(new URL('centri.json', DIR), 'utf8'));
+const persone = new Map(E.paesi || []);
+const perPaese = new Map();
+ent.forEach((e, i) => { if (!perPaese.has(e.cc)) perPaese.set(e.cc, []); perPaese.get(e.cc).push(i); });
 const SPAZIO = 3;
-const Rmax = Math.max(200, 115 * SPAZIO * Math.cbrt(N));
-const ordine = ent.map((_, i) => i).sort((a, b) => ent[a].media - ent[b].media || a - b);
-const rank = new Int32Array(N); ordine.forEach((i, k) => rank[i] = k);
-
-const wr = mulberry32(hashStr('rete-cosmica'));
-const NODI = Math.max(8, Math.min(1400, Math.round(N / 45)));
-const nodi = [];
-for (let k = 0; k < NODI; k++) {
-  const r = Rmax * 1.05 * Math.cbrt(wr()), cz = wr() * 2 - 1, a = wr() * Math.PI * 2, s2 = Math.sqrt(1 - cz * cz);
-  nodi.push([Math.cos(a) * s2 * r, cz * r, Math.sin(a) * s2 * r]);
+const GRADO = 1800;           // unità per grado sulla mappa, prima di separare gli universi
+const paesi = [...perPaese].map(([cc, ids]) => {
+  const [lat, lon] = CENTRI[cc] || CENTRI.XX;
+  const R = Math.max(200, 115 * SPAZIO * Math.cbrt(ids.length));
+  return { cc, ids, R, ax: lon * GRADO, az: -lat * GRADO, x: lon * GRADO, z: -lat * GRADO };
+}).sort((a, b) => b.ids.length - a.ids.length);
+// gli universi non si toccano: si spingono via restando vicini al loro posto sulla mappa
+const vuoto = R => 0.18 * R + 600;
+for (let it = 0; it < 1500; it++) {
+  let mosse = 0;
+  for (let a = 0; a < paesi.length; a++) for (let b = a + 1; b < paesi.length; b++) {
+    const A = paesi[a], B = paesi[b];
+    let dx = B.x - A.x, dz = B.z - A.z;
+    const min = A.R + B.R + vuoto(Math.min(A.R, B.R)), q = dx * dx + dz * dz;
+    if (q >= min * min) continue;
+    let len = Math.sqrt(q); if (len < 1) { dx = 1; dz = 0; len = 1; }
+    const k = (min - len) / len, wa = B.R ** 2 / (A.R ** 2 + B.R ** 2), wb = 1 - wa;
+    A.x -= dx * k * wa; A.z -= dz * k * wa; B.x += dx * k * wb; B.z += dz * k * wb; mosse++;
+  }
+  for (const P of paesi) { P.x += (P.ax - P.x) * 0.01; P.z += (P.az - P.z) * 0.01; }
+  if (!mosse && it > 50) break;
 }
-const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
-const fili = [];
-nodi.forEach((p, k) => {
-  nodi.map((q, j) => [j, d2(p, q)]).filter(([j]) => j !== k).sort((a, b) => a[1] - b[1]).slice(0, 3)
-    .forEach(([j]) => { if (j > k || !fili.some(f => f[0] === j && f[1] === k)) fili.push([k, j]); });
-});
+// ultima passata senza richiamo: nessuna sovrapposizione rimasta
+for (let it = 0; it < 200; it++) {
+  let mosse = 0;
+  for (let a = 0; a < paesi.length; a++) for (let b = a + 1; b < paesi.length; b++) {
+    const A = paesi[a], B = paesi[b], dx = B.x - A.x, dz = B.z - A.z;
+    const min = A.R + B.R + vuoto(Math.min(A.R, B.R)) * 0.8, len = Math.hypot(dx, dz) || 1;
+    if (len >= min) continue;
+    const k = (min - len) / len, wa = B.R ** 2 / (A.R ** 2 + B.R ** 2), wb = 1 - wa;
+    A.x -= dx * k * wa; A.z -= dz * k * wa; B.x += dx * k * wb; B.z += dz * k * wb; mosse++;
+  }
+  if (!mosse) break;
+}
+
 const gauss = rnd => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(2 * Math.PI * rnd());
-const spessore = Rmax * 0.018, ammasso = Rmax * 0.035;
-function puntoRete(rnd) {
-  if (rnd() < 0.3) {
-    const n = nodi[Math.floor(rnd() * NODI)];
-    return [n[0] + gauss(rnd) * ammasso, n[1] + gauss(rnd) * ammasso, n[2] + gauss(rnd) * ammasso];
-  }
-  const [a, b] = fili[Math.floor(rnd() * fili.length)], t = rnd(), A = nodi[a], B = nodi[b];
-  return [A[0] + (B[0] - A[0]) * t + gauss(rnd) * spessore, A[1] + (B[1] - A[1]) * t + gauss(rnd) * spessore, A[2] + (B[2] - A[2]) * t + gauss(rnd) * spessore];
-}
-
+const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
 const pos = new Float32Array(N * 3);
-for (let i = 0; i < N; i++) {
-  const rnd = mulberry32(hashStr('galassia:' + ent[i].seme));
-  const dist = Rmax * Math.cbrt((rank[i] + rnd()) / N);
-  let best = Infinity, c = null;
-  for (let t = 0; t < 12; t++) {
-    const p = puntoRete(rnd), e = Math.abs(Math.hypot(...p) - dist);
-    if (e < best) { best = e; c = p; }
+for (const P of paesi) {
+  // dentro il paese: rete cosmica (ammassi e filamenti); media di morte più antica = più al centro
+  const n = P.ids.length, Rmax = P.R;
+  const ordine = P.ids.slice().sort((a, b) => ent[a].media - ent[b].media || a - b);
+  const rank = new Map(); ordine.forEach((i, k) => rank.set(i, k));
+  const wr = mulberry32(hashStr('rete-cosmica:' + P.cc));
+  const NODI = Math.max(8, Math.min(1400, Math.round(n / 45)));
+  const nodi = [];
+  for (let k = 0; k < NODI; k++) {
+    const r = Rmax * 1.05 * Math.cbrt(wr()), cz = wr() * 2 - 1, a = wr() * Math.PI * 2, s2 = Math.sqrt(1 - cz * cz);
+    nodi.push([Math.cos(a) * s2 * r, cz * r, Math.sin(a) * s2 * r]);
   }
-  pos.set(c, i * 3);
+  const fili = [];
+  nodi.forEach((p, k) => {
+    nodi.map((q, j) => [j, d2(p, q)]).filter(([j]) => j !== k).sort((a, b) => a[1] - b[1]).slice(0, 3)
+      .forEach(([j]) => { if (j > k || !fili.some(f => f[0] === j && f[1] === k)) fili.push([k, j]); });
+  });
+  const spessore = Rmax * 0.018, ammasso = Rmax * 0.035;
+  const puntoRete = rnd => {
+    if (rnd() < 0.3) {
+      const c = nodi[Math.floor(rnd() * NODI)];
+      return [c[0] + gauss(rnd) * ammasso, c[1] + gauss(rnd) * ammasso, c[2] + gauss(rnd) * ammasso];
+    }
+    const [a, b] = fili[Math.floor(rnd() * fili.length)], t = rnd(), A = nodi[a], B = nodi[b];
+    return [A[0] + (B[0] - A[0]) * t + gauss(rnd) * spessore, A[1] + (B[1] - A[1]) * t + gauss(rnd) * spessore, A[2] + (B[2] - A[2]) * t + gauss(rnd) * spessore];
+  };
+  for (const i of P.ids) {
+    const rnd = mulberry32(hashStr('galassia:' + ent[i].seme));
+    const dist = Rmax * Math.cbrt((rank.get(i) + rnd()) / n);
+    let best = Infinity, c = null;
+    for (let t = 0; t < 12; t++) {
+      const p = puntoRete(rnd), e = Math.abs(Math.hypot(...p) - dist);
+      if (e < best) { best = e; c = p; }
+    }
+    // una sfera: chi esce dalla rete torna dentro il suo paese
+    const h = Math.hypot(...c), lim = Rmax * 1.08;
+    if (h > lim) c = c.map(v => v * lim / h);
+    pos.set([P.x + c[0], c[1], P.z + c[2]], i * 3);
+  }
 }
 
+// ------------------------------------------------------------ confini astrali (diagramma di potenza)
+// ogni paese tiene i punti più vicini a lui (pesati col raggio), entro 1.5 raggi dal suo centro;
+// il lato fra due celle è il confine fra i due universi
+const confini = [];
+paesi.forEach((A, a) => {
+  const M = 72, rc = A.R * 1.5 + 1500;
+  let poly = Array.from({ length: M }, (_, k) => ({ x: A.x + Math.cos(k / M * 2 * Math.PI) * rc, z: A.z + Math.sin(k / M * 2 * Math.PI) * rc, l: -1 }));
+  paesi.forEach((B, b) => {
+    if (a === b) return;
+    const dx = B.x - A.x, dz = B.z - A.z;
+    if (Math.hypot(dx, dz) > rc + B.R * 1.5 + 1500) return;
+    // punto x nella cella di A: 2 x·(B-A) <= |B|² - |A|² + Ra² - Rb²
+    const c = B.x * B.x + B.z * B.z - A.x * A.x - A.z * A.z + A.R * A.R - B.R * B.R;
+    const f = p => 2 * (p.x * dx + p.z * dz) - c;
+    const out = [];
+    for (let k = 0; k < poly.length; k++) {
+      const P = poly[k], Q = poly[(k + 1) % poly.length], fp = f(P), fq = f(Q);
+      if (fp <= 0) out.push(P);
+      if ((fp <= 0) !== (fq <= 0)) {
+        const t = fp / (fp - fq);
+        // il nuovo vertice: il lato che parte da lui è di B se entriamo, di P se usciamo
+        out.push({ x: P.x + (Q.x - P.x) * t, z: P.z + (Q.z - P.z) * t, l: fp <= 0 ? b : P.l });
+      }
+    }
+    poly = out;
+  });
+  // lato k va da poly[k] a poly[k+1] e appartiene all'etichetta di poly[k]
+  for (let k = 0; k < poly.length; k++) {
+    const P = poly[k], Q = poly[(k + 1) % poly.length];
+    if (P.l > a || P.l === -1) confini.push([P.x, P.z, Q.x, Q.z, a, P.l].map((v, j) => j < 4 ? Math.round(v) : v));
+  }
+});
+console.log(paesi.length + ' paesi, ' + confini.length + ' tratti di confine');
 // separa chi si tocca (griglia spaziale)
 const gap = 6;
 const R = Float32Array.from(ent, e => e.R);
@@ -115,5 +192,9 @@ for (let it = 0; it < 10; it++) {
 }
 
 const out = Array.from(pos, v => Math.round(v * 10) / 10);
-fs.writeFileSync(new URL('posizioni.json', DIR), JSON.stringify({ Rmax, n: N, pos: out }));
-console.log('fatto: Rmax ' + Math.round(Rmax));
+const Rtot = Math.max(...paesi.map(P => Math.hypot(P.x, P.z) + P.R));
+fs.writeFileSync(new URL('posizioni.json', DIR), JSON.stringify({
+  Rmax: Rtot, n: N, pos: out, confini,
+  paesi: paesi.map(P => [P.cc, Math.round(P.x), Math.round(P.z), Math.round(P.R), persone.get(P.cc) || 0, P.ids.length]),
+}));
+console.log('fatto: raggio del tutto ' + Math.round(Rtot));

@@ -131,5 +131,8 @@
  "storage_full": "De browseropslag is vol (foto's nemen veel ruimte in). Het prototype slaat alles lokaal op: probeer een kleinere foto.",
  "language": "Taal",
  "source": "Bron: {s}.",
- "family_of": "Familie {name}"
+ "family_of": "Familie {name}",
+ "country_unknown": "Onbekend land",
+ "country_pick": "🌍 Land…",
+ "country_title": "Naar een land vliegen"
 }

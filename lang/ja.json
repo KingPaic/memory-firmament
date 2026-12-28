@@ -104,5 +104,8 @@
  "storage_full": "ブラウザの保存容量がいっぱいです（写真は多くの容量を使います）。プロトタイプはすべてをローカルに保存します。小さめの写真をお試しください。",
  "language": "言語",
  "source": "出典: {s}.",
- "family_of": "{name} 家"
+ "family_of": "{name} 家",
+ "country_unknown": "不明な国",
+ "country_pick": "🌍 国…",
+ "country_title": "国へ飛ぶ"
 }

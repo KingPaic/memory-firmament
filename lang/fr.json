@@ -131,5 +131,8 @@
  "storage_full": "L'espace du navigateur est plein (les photos prennent beaucoup de place). Le prototype enregistre tout en local : essayez une photo plus petite.",
  "language": "Langue",
  "source": "Source: {s}.",
- "family_of": "Famille {name}"
+ "family_of": "Famille {name}",
+ "country_unknown": "Pays inconnu",
+ "country_pick": "🌍 Pays…",
+ "country_title": "Voler vers un pays"
 }

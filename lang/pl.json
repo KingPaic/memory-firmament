@@ -149,5 +149,8 @@
  "storage_full": "Pamięć przeglądarki jest pełna (zdjęcia zajmują dużo miejsca). Prototyp zapisuje wszystko lokalnie: spróbuj mniejszego zdjęcia.",
  "language": "Język",
  "source": "Źródło: {s}.",
- "family_of": "Rodzina {name}"
+ "family_of": "Rodzina {name}",
+ "country_unknown": "Nieznany kraj",
+ "country_pick": "🌍 Kraj…",
+ "country_title": "Leć do kraju"
 }
