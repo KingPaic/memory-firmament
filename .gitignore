@@ -1,0 +1,11 @@
+# dati grezzi e intermedi: troppo grandi, si rigenerano con tools/
+data/raw/
+data/*.csv
+data/*.json
+data/*.txt
+# il sito online usa solo data/cosmo/
+!data/cosmo/
+# BillionGraves e altri estrattori: mai pubblicati
+scrap/
+.claude/
+__pycache__/

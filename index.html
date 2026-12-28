@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Firmamento della Memoria</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="caricamento" hidden><div class="caric-card"><div class="perc">0%</div><div class="barra"><i></i></div><div class="cosa" data-i18n="loading_sky">Scarico il cielo…</div></div></div>
+  <div id="focus-chip" hidden><span></span><button class="ghost small" onclick="window.__app.overview()" data-i18n="focus_all">Tutto il cielo ✕</button></div>
+  <div id="labels"></div>
+
+  <header id="topbar">
+    <div class="brand">
+      <h1 data-i18n="title">Firmamento della Memoria</h1>
+      <p data-i18n="tagline">Ogni stella, una vita.</p>
+    </div>
+    <div class="actions">
+      <input id="search" type="search" placeholder="Cerca un cognome o un nome…" data-i18n-ph="search_ph" list="names" autocomplete="off">
+      <datalist id="names"></datalist>
+      <button id="btn-overview" class="ghost" title="Vista d'insieme" data-i18n-title="overview_title" data-i18n="overview">Tutto il cielo</button>
+      <button id="btn-link" class="ghost" title="Copia il link di ciò che stai guardando" data-i18n-title="share_title" data-i18n="share">🔗 Condividi</button>
+      <button id="btn-add" class="primary" data-i18n="add_star">+ Aggiungi una stella</button>
+    </div>
+  </header>
+
+  <div id="anniversaries" hidden></div>
+
+  <aside id="panel" hidden></aside>
+
+  <footer id="timebar">
+    <button id="btn-play" class="ghost" title="Fai scorrere il tempo" data-i18n-title="play_title">▶</button>
+    <input id="year" type="range" min="1900" max="2026" step="0.05" value="2026">
+    <span id="year-label" data-i18n="today">Oggi</span>
+  </footer>
+
+  <div id="legend">
+    <div><i class="dot blue"></i> <span data-i18n="legend_recent">scomparsi da poco</span> <i class="dot gold"></i> <span data-i18n="legend_old">da più tempo</span></div>
+    <div><i class="ln parent"></i> <span data-i18n="legend_parent">genitore–figlio</span> <i class="ln spouse"></i> <span data-i18n="legend_spouse">coniugi</span> <i class="ln sibling"></i> <span data-i18n="legend_sibling">fratelli</span></div>
+    <div class="hint" data-i18n="hint_click">Clic su una stella per vedere tutti i suoi legami</div>
+    <div class="hint" data-i18n="hint_nav">Trascina per ruotare · rotella per avvicinarti · clic su una stella</div>
+  </div>
+
+  <div id="intro" hidden>
+    <div class="intro-card">
+      <h2 data-i18n="title">Firmamento della Memoria</h2>
+      <p data-i18n="intro_p1">Ogni persona che ci ha lasciato diventa una stella.</p>
+      <p data-i18n="intro_p2">Le famiglie formano galassie. Al loro centro brillano, dorati, coloro che sono scomparsi da più tempo; nei bracci, azzurre, le stelle più recenti. I legami di parentela disegnano costellazioni, e un matrimonio tra due famiglie getta un ponte di luce tra le loro galassie.</p>
+      <p data-i18n="intro_p3">Il cielo cambia con chi lo visita: ogni luce accesa rende una stella più luminosa, ogni ricordo lasciato le mette in orbita un piccolo pianeta. Nei giorni dell'anniversario, la stella pulsa.</p>
+      <button id="btn-enter" class="primary" data-i18n="enter">Entra</button>
+    </div>
+  </div>
+
+  <dialog id="person-dialog">
+    <form id="person-form" method="dialog">
+      <h2 id="form-title" data-i18n="form_add">Aggiungi una stella</h2>
+      <div class="grid">
+        <label class="full"><span data-i18n="f_name">Nome e cognome *</span><input name="name" required maxlength="80"></label>
+        <label><span data-i18n="f_birth">Data di nascita</span><input name="birth" type="date"></label>
+        <label><span data-i18n="f_death">Data di morte *</span><input name="death" type="date" required></label>
+        <label class="full"><span data-i18n="f_origin">Provenienza</span><input name="origin" maxlength="80" placeholder="Città, regione o paese d'origine" data-i18n-ph="f_origin_ph" list="origins"></label>
+        <datalist id="origins"></datalist>
+        <label class="full"><span data-i18n="f_photo">Foto</span>
+          <div class="photo-row">
+            <img id="photo-preview" alt="" hidden>
+            <input name="photo" type="file" accept="image/*">
+            <button type="button" id="photo-clear" class="ghost small" hidden data-i18n="f_remove">Rimuovi</button>
+          </div>
+        </label>
+        <label class="full"><span data-i18n="f_bio">Chi era</span><textarea name="bio" rows="4" maxlength="2000" data-i18n-ph="f_bio_ph" placeholder="Qualche riga sulla sua vita, ciò che amava, come la ricordate…"></textarea></label>
+      </div>
+      <h3 data-i18n="f_rel">Legami di parentela</h3>
+      <p class="note" data-i18n="f_rel_note">I legami decidono in quale galassia nasce la stella e quali costellazioni disegna.</p>
+      <div id="relation-rows"></div>
+      <button type="button" id="add-relation" class="ghost small" data-i18n="f_add_rel">+ Aggiungi un legame</button>
+      <div class="form-actions">
+        <button type="button" id="btn-delete" class="danger" hidden data-i18n="delete">Elimina</button>
+        <span class="spacer"></span>
+        <button type="button" id="btn-cancel" class="ghost" data-i18n="cancel">Annulla</button>
+        <button type="submit" class="primary" data-i18n="save">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
