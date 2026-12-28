@@ -264,7 +264,7 @@ export function initUI(app) {
     const C = app.cosmo;
     if (C) {
       // un cognome = una voce, anche se è un cluster di più galassie
-      if (!galIdx) galIdx = [...C.perChiave].map(([key, ids]) => ({ gi: ids[0], key: key.split('@')[0], m: ids.reduce((s, g) => s + C.galaxies[g].n, 0) }))
+      if (!galIdx) galIdx = [...C.perChiave].map(([key, ids]) => ({ gi: ids[0], k: key, key: key.split('@')[0], m: ids.reduce((s, g) => s + C.galaxies[g].n, 0) }))
         .sort((a, b) => b.m - a.m);
     } else galIdx = U.galaxies.map((g, gi) => ({ gi, key: g.key.startsWith('cognome:') ? g.key.slice(8) : norm(g.name), m: nG(g) }))
       .sort((a, b) => b.m - a.m);
@@ -301,10 +301,37 @@ export function initUI(app) {
   });
   async function go(s) {
     search.blur();
-    app.evidenzia();
+    app.evidenzia(); risultati(); app.cercaGalassie();
     if (s.kind === 'p') return app.select(s.id);
     app.ui.setYear(app.universe.nowY);
-    app.flyToGalaxy(s.gi);
+    // un cognome: tutte le sue galassie accese e inquadrate, con la lista per sceglierne una
+    const tutte = galassieDi(s.key);
+    risultati(tutte);
+    app.cercaGalassie(tutte);
+  }
+  function galassieDi(key) {
+    indexes();
+    const C = app.cosmo, n = gi => app.universe.galaxies[gi].n ?? app.universe.galaxies[gi].members.length;
+    // nel cosmo un cognome grande è un cluster di galassie (una per epoca): ognuna è una possibilità
+    const out = galIdx.filter(x => x.key === key && x.m >= 2).flatMap(x => C ? C.perChiave.get(x.k) : [x.gi])
+      .sort((a, b) => n(b) - n(a));
+    return out.length ? out : galIdx.filter(x => x.key === key).slice(0, 1).map(x => x.gi);
+  }
+  const boxRis = h('div', { id: 'risultati', hidden: true });
+  document.body.appendChild(boxRis);
+  function risultati(gis = []) {
+    boxRis.hidden = gis.length < 2;
+    if (boxRis.hidden) return boxRis.replaceChildren();
+    const U = app.universe, n = gi => U.galaxies[gi].n ?? U.galaxies[gi].members.length;
+    const tot = gis.reduce((a, gi) => a + n(gi), 0);
+    boxRis.replaceChildren(
+      h('div', { class: 'ris-titolo' }, `${U.galaxies[gis[0]].name} · ${gis.length} · ${t('stars', { n: tot })}`,
+        h('button', { class: 'ris-x', title: '×', onclick: () => { risultati(); app.cercaGalassie(); } }, '×')),
+      ...gis.map(gi => {
+        const g = U.galaxies[gi];
+        return h('button', { class: 'ris-voce', onclick: () => app.flyToGalaxy(gi, true) },
+          `${g.paese ? bandiera(g.paese) + ' ' + nomePaese(g.paese) : '—'}${g.sub ? ' · ' + g.sub : ''}`, h('small', {}, String(n(gi))));
+      }));
   }
   // persone (caricate) il cui nome contiene tutte le parole cercate
   const trova = q => {
@@ -322,6 +349,13 @@ export function initUI(app) {
     if (!q) return;
     const s = sugg.find(x => x.label === search.value);
     if (s) return go(s);
+    // una parola sola che è un cognome: tutte le sue galassie, non una persona qualunque
+    if (!/\s/.test(q)) {
+      indexes();
+      const fq = q.replace(/^famiglia\s+/, '');
+      const x = galIdx.find(x => x.key === fq);
+      if (x) return go({ kind: 'g', gi: x.gi, key: x.key });
+    }
     const C = app.cosmo;
     // nome e cognome: si scarica la galassia del cognome, poi si cerca il nome intero
     if (C && /\s/.test(q)) {
@@ -425,6 +459,7 @@ export function initUI(app) {
   app.rebuild = () => { origRebuild(); syncRange(); };
   app.ui = {
     showPerson, hidePanel, apriCandela,
+    risultati,
     setYear: y => { stopPlay(); setYear(y); },
     setRange,
   };

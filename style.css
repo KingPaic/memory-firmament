@@ -165,3 +165,15 @@ input, textarea, #panel .bio, #panel .memory p { user-select: text; -webkit-user
 #nomi-paesi { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
 .nome-paese { position: absolute; left: 0; top: 0; white-space: nowrap; color: #e8ecff; letter-spacing: .08em;
   text-shadow: 0 0 10px rgba(120,170,255,.75), 0 0 2px #000; font-weight: 300; will-change: transform; }
+
+/* ricerca di un cognome: anelli sulle galassie trovate e lista */
+.search-mark { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap; }
+.search-mark i { position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; border: 2px solid #ffd27a; border-radius: 50%; box-shadow: 0 0 12px #ffb84d; animation: anelloRic 1.6s ease-in-out infinite; }
+.search-mark span { position: absolute; left: 18px; top: -9px; font-size: 12px; color: #ffe2a8; text-shadow: 0 0 6px #000; }
+@keyframes anelloRic { 50% { transform: scale(1.35); opacity: .55; } }
+#risultati { position: fixed; top: 64px; right: 22px; width: 250px; max-height: 60vh; overflow: auto; background: var(--glass); backdrop-filter: blur(10px); border-radius: 12px; padding: 8px; z-index: 6; font-size: 13px; }
+#risultati .ris-titolo { display: flex; justify-content: space-between; align-items: center; color: #ffe2a8; padding: 2px 6px 6px; }
+#risultati button { background: none; border: 0; color: inherit; cursor: pointer; font: inherit; }
+#risultati .ris-voce { display: flex; justify-content: space-between; width: 100%; padding: 5px 6px; border-radius: 6px; text-align: left; }
+#risultati .ris-voce:hover { background: rgba(255,255,255,.08); }
+#risultati .ris-voce small { color: var(--muted); }
