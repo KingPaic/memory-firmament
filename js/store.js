@@ -33,7 +33,16 @@ export function markEdited(id) { edited.add(id); }
 
 // valori che il file può omettere per restare leggero
 function withDefaults(p, fonte = '') {
-  p.birth ??= ''; p.death ??= ''; p.bio ??= fonte ? t('source', { s: fonte }) : ''; p.origin ??= ''; p.photo ??= null;
+  p.birth ??= ''; p.death ??= ''; 
+  if (!p.bio) {
+    const f = p.id.startsWith('wd-') ? 'Wikidata (CC0)' :
+              p.id.startsWith('gnd-') ? 'Gemeinsame Normdatei (GND)' :
+              p.id.startsWith('fg-') ? 'Find a Grave' :
+              p.id.startsWith('pantheon-') ? 'Pantheon, MIT Media Lab' :
+              p.id.startsWith('crossver-') ? 'Cross-verified database (Laouenan et al. 2022)' : fonte;
+    p.bio = f ? t('source', { s: f }) : '';
+  }
+  p.origin ??= ''; p.photo ??= null;
   p.candles ??= 0; p.visits ??= 0; p.memories ??= [];
   return p;
 }
