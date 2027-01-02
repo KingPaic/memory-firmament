@@ -396,12 +396,12 @@ function finish(persons, valid, idx, galaxies, galOf, local, deathY, gen, nowY, 
 // ------------------------------------------------------------------ il cosmo intero, a pezzi
 // tools/cosmo.py + tools/cosmo_layout.mjs: un'entità per cognome (galassia) e una per ogni persona
 // con un cognome solo. Le persone di una galassia arrivano quando la si apre.
-export const raggioGalassia = m => 6 + 5 * Math.sqrt(m);
+export const raggioGalassia = m => 8 + 7 * Math.sqrt(m);
 const raggioCluster = sub => 1.6 * Math.sqrt(sub.reduce((s, x) => s + raggioGalassia(x[2]) ** 2, 0));
 
 /**
  * Le galassie del cosmo, una volta sola: centro, raggio, nome. Un cognome oltre 200 persone è un
- * cluster: una galassia ogni 100 anni o 200 persone, intrecciate a elica attorno al centro comune.
+ * cluster: una galassia ogni 100 anni o 200 persone, distribuite in un ammasso 3D organico e irregolare attorno al centro comune.
  * I singoli sono le prime S persone di store.persons, una galassia di una stella ciascuno.
  */
 export function cosmoGalaxies(E, pos) {
@@ -423,9 +423,16 @@ export function cosmoGalaxies(E, pos) {
     } else {
       const C = base('cognome:' + k, i, rnd), Rc = raggioCluster(sub), K = sub.length;
       sub.forEach(([a0, a1, c], j) => {
-        const t = K > 1 ? j / (K - 1) : 0.5, th = j * 2.4;
-        const off = new THREE.Vector3(Math.cos(th) * Rc * 0.32, (t - 0.5) * Rc * 0.9, Math.sin(th) * Rc * 0.32).applyQuaternion(C.quat);
-        const q = C.quat.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.9 * Math.sin(th), th, 0.9 * Math.cos(th))));
+        const subRnd = mulberry32(hashStr('cluster:' + k + ':' + j));
+        const rDist = Rc * 0.78 * Math.cbrt(subRnd());
+        const theta = subRnd() * Math.PI * 2;
+        const phi = Math.acos(subRnd() * 2 - 1);
+        const off = new THREE.Vector3(
+          rDist * Math.sin(phi) * Math.cos(theta),
+          rDist * Math.sin(phi) * Math.sin(theta) * 0.85,
+          rDist * Math.cos(phi)
+        ).applyQuaternion(C.quat);
+        const q = C.quat.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.9 * Math.sin(theta), theta, 0.9 * Math.cos(phi))));
         ids.push(out.length);
         out.push(Object.assign(base('cognome:' + k + '#' + j, i, rnd), {
           name: tr('family_of', { name: cap(nome) }), sub: a0 === a1 ? String(a0) : a0 + '–' + a1, n: c, R: raggioGalassia(c),

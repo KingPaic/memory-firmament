@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { BaglioreMorbido } from './bagliore.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { BaglioreMorbido, UscitaUniverso } from './bagliore.js';
 import { store, load, COSMO, fetchJson, startCosmo, addCosmoPersons } from './store.js';
+import { loadIndexDb3, loadChunkDb3 } from './db3.js';
 import { costruisciPaesi, nomePaese, bandiera } from './paesi.js';
 import { computeUniverse, computeCosmo, cosmoGalaxies, raggioGalassia, surnameKey, mulberry32, hashStr } from './layout.js';
 import { initUI } from './ui.js';
@@ -15,13 +15,150 @@ applyI18n();
 // ------------------------------------------------------------------ scena
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// qualità adattiva: si parte da 1.5x sui display densi e si scende/risale in base ai fotogrammi reali
+const BASE_PR = Math.min(devicePixelRatio || 1, 2);
+let qualScale = Math.min(1, 1.5 / BASE_PR);
+const pixelRatioNow = () => Math.max(0.75, BASE_PR * qualScale);
+renderer.setPixelRatio(pixelRatioNow());
 renderer.setSize(innerWidth, innerHeight);
+// nessun tone mapping: la luce additiva resta della tinta della stella o della galassia
+// invece di essere schiarita verso il bianco
+renderer.toneMapping = THREE.NoToneMapping;
+renderer.toneMappingExposure = 1;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x02030a);
 const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 12000);
 camera.position.set(0, 260, 560);
+
+// ------------------------------------------------------------------ sfondo del cosmo
+// Rumore a valori 3D veloce e deterministico, condiviso da sfondo e nebulose.
+function rumore3(rnd) {
+  const tab = new Float32Array(4096);
+  for (let i = 0; i < 4096; i++) tab[i] = rnd();
+  const h3 = (x, y, z) => tab[(Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1274126177)) & 4095];
+  const vn = (x, y, z) => {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    let fx = x - xi, fy = y - yi, fz = z - zi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    const c000 = h3(xi, yi, zi), c100 = h3(xi + 1, yi, zi), c010 = h3(xi, yi + 1, zi), c110 = h3(xi + 1, yi + 1, zi);
+    const c001 = h3(xi, yi, zi + 1), c101 = h3(xi + 1, yi, zi + 1), c011 = h3(xi, yi + 1, zi + 1), c111 = h3(xi + 1, yi + 1, zi + 1);
+    const x00 = c000 + (c100 - c000) * fx, x10 = c010 + (c110 - c010) * fx;
+    const x01 = c001 + (c101 - c001) * fx, x11 = c011 + (c111 - c011) * fx;
+    const y0 = x00 + (x10 - x00) * fy, y1 = x01 + (x11 - x01) * fy;
+    return y0 + (y1 - y0) * fz;
+  };
+  const fbm = (x, y, z, oct) => {
+    let a = 0.5, s = 0, n = 0;
+    for (let i = 0; i < oct; i++) { s += a * vn(x, y, z); n += a; x = x * 2.03 + 1.7; y = y * 2.03 + 0.9; z = z * 2.03 + 4.1; a *= 0.5; }
+    return s / n;
+  };
+  return { vn, fbm };
+}
+
+// Una mappa equirettangolare generata una volta sola: fondo blu notte, nubi tenui e una
+// Via Lattea di traverso con il suo nucleo caldo e le fenditure di polvere. Costa un campione
+// per pixel a ogni fotogramma, molto meno di un rumore procedurale acceso in shader.
+function makeSkyMap(W = 2048, H = 1024) {
+  const { fbm } = rumore3(mulberry32(20261231));
+  // piano della Via Lattea: attraversa il cielo in diagonale passando vicino al centro della vista
+  let nx = 0.536, ny = 0.740, nz = -0.407;
+  const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+  // nucleo galattico basso verso destra, dove la fascia è più luminosa e calda
+  let cx = 0.844, cy = -0.470, cz = 0.258;
+  const cd = cx * nx + cy * ny + cz * nz; cx -= cd * nx; cy -= cd * ny; cz -= cd * nz;
+  const clen = Math.hypot(cx, cy, cz); cx /= clen; cy /= clen; cz /= clen;
+  const vx = ny * cz - nz * cy, vy = nz * cx - nx * cz, vz = nx * cy - ny * cx;
+  const LUT_MAX = 0.08, LUT_N = 4096, lut = new Uint8Array(LUT_N + 1);
+  for (let i = 0; i <= LUT_N; i++) {
+    const l = LUT_MAX * i / LUT_N;
+    const s = l <= 0.0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1 / 2.4) - 0.055;
+    lut[i] = Math.max(0, Math.min(255, Math.round(s * 255)));
+  }
+  const enc = l => lut[Math.max(0, Math.min(LUT_N, Math.round(l / LUT_MAX * LUT_N)))];
+  const data = new Uint8Array(W * H * 4);
+  let dither = 987654321;
+  const smooth = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  for (let y = 0; y < H; y++) {
+    const lat = (y + 0.5) / H * Math.PI - Math.PI / 2, sl = Math.sin(lat), clat = Math.cos(lat);
+    for (let x = 0; x < W; x++) {
+      const lon = (x + 0.5) / W * Math.PI * 2 - Math.PI;
+      const dx = Math.cos(lon) * clat, dy = sl, dz = Math.sin(lon) * clat;
+      // fondo: blu notte profondo
+      let r = 0.0009, g = 0.0013, b = 0.0032;
+      // nebulose diffuse ovunque: tre strati di nubi con tinte diverse (azzurre, viola, verde-acqua)
+      // così il cosmo non è mai nero piatto, in nessuna direzione si guardi
+      const h1 = fbm(dx * 1.35 + 4.0, dy * 1.35 + 12.0, dz * 1.35 + 6.0, 4);
+      const h2 = fbm(dx * 2.6 + 17.0, dy * 2.6 + 3.0, dz * 2.6 + 9.0, 4);
+      const h3 = fbm(dx * 4.3 + 7.0, dy * 4.3 + 21.0, dz * 4.3 + 13.0, 3);
+      const v1 = smooth(0.34, 0.78, h1), v2 = smooth(0.40, 0.82, h2), v3 = smooth(0.46, 0.86, h3);
+      const fil2 = v2 * (0.30 + 0.70 * v3);
+      r += 0.0072 * v1 + 0.0125 * fil2 + 0.0028 * v3;
+      g += 0.0096 * v1 + 0.0046 * fil2 + 0.0076 * v3;
+      b += 0.0198 * v1 + 0.0120 * fil2 + 0.0170 * v3;
+      // rare velature calde, appena accennate
+      const h4 = fbm(dx * 1.9 + 31.0, dy * 1.9 + 7.0, dz * 1.9 + 23.0, 3);
+      const v4 = smooth(0.54, 0.88, h4);
+      r += 0.0050 * v4; g += 0.0030 * v4; b += 0.0016 * v4;
+      // Via Lattea: distanza dal piano, coordinate lungo la fascia
+      const bb = dx * nx + dy * ny + dz * nz;
+      const cc = dx * cx + dy * cy + dz * cz;
+      const vv = dx * vx + dy * vy + dz * vz;
+      const l = Math.atan2(vv, cc);
+      const core = Math.exp(-l * l * 1.35);
+      const warp = fbm(dx * 2.1 + 3.1, dy * 2.1 + 7.7, dz * 2.1 + 1.3, 3);
+      const bw = bb + 0.018 * Math.sin(l * 2.2) + 0.07 * (warp - 0.5);
+      const w = 0.15 + 0.15 * core;
+      const body = Math.exp(-(bw * bw) / (w * w));
+      const cl1 = fbm(dx * 4.6 + 1.7, dy * 4.6 + 9.2, dz * 4.6 + 4.5, 4);
+      const gr = fbm(dx * 17.0 + 5.0, dy * 17.0 + 2.0, dz * 17.0 + 7.0, 2);
+      let lum = body * (0.30 + 1.2 * cl1 * cl1) * (0.55 + 0.75 * gr) * (0.36 + 1.15 * core);
+      const rf = fbm(dx * 6.8 + 5.5, dy * 6.8 + 1.1, dz * 6.8 + 8.3, 3);
+      const rift = Math.exp(-Math.pow(bw / (0.028 + 0.03 * core), 2)) * smooth(0.42, 0.72, rf);
+      const dust = smooth(0.52, 0.78, fbm(dx * 10.5 + 9.0, dy * 10.5 + 3.0, dz * 10.5 + 6.0, 2)) * body;
+      lum *= (1 - 0.8 * rift) * (1 - 0.5 * dust);
+      const warm = core * 0.85;
+      r += lum * 0.031 * (0.50 + 0.50 * warm);
+      g += lum * 0.031 * (0.62 + 0.20 * warm);
+      b += lum * 0.031 * (1.00 - 0.44 * warm);
+      // dithering prima di quantizzare in 8 bit
+      dither = (Math.imul(dither, 1664525) + 1013904223) >>> 0;
+      const d = ((dither >>> 8) / 16777216 - 0.5) * 0.00012;
+      const k = (y * W + x) * 4;
+      data[k] = enc(r + d); data[k + 1] = enc(g + d); data[k + 2] = enc(b + d); data[k + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+const skyMat = new THREE.ShaderMaterial({
+  uniforms: { uMap: { value: makeSkyMap() } },
+  side: THREE.BackSide, depthWrite: false, depthTest: false,
+  vertexShader: /* glsl */`
+    varying vec3 vDir;
+    void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */`
+    uniform sampler2D uMap;
+    varying vec3 vDir;
+    void main() {
+      vec3 d = normalize(vDir);
+      vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+      vec3 col = texture2D(uMap, uv).rgb;
+      // dithering finale contro le fasce di colore nel buio
+      float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+      col += (n - 0.5) * 0.00016;
+      gl_FragColor = vec4(max(col, 0.0), 1.0);
+    }`,
+});
+const skyBackdrop = new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), skyMat);
+skyBackdrop.frustumCulled = false;
+skyBackdrop.renderOrder = -100;
+scene.add(skyBackdrop);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -35,9 +172,9 @@ controls.zoomSpeed = 1.3;
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new BaglioreMorbido(new THREE.Vector2(innerWidth, innerHeight), 0.8, 0.32, 0.18);
+const bloom = new BaglioreMorbido(new THREE.Vector2(innerWidth, innerHeight), 0.8, 0.32, 0.18, 6);
 composer.addPass(bloom);
-composer.addPass(new OutputPass());
+composer.addPass(new UscitaUniverso(0.62));
 
 const shared = {
   uTime: { value: 0 },
@@ -77,20 +214,41 @@ const glowTex = canvasTex(128, (g, s) => {
   gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr; g.fillRect(0, 0, s, s);
 });
-const nebulaTex = canvasTex(256, (g, s) => {
-  const r = mulberry32(42);
-  for (let i = 0; i < 26; i++) {
-    const x = s / 2 + (r() - 0.5) * s * 0.45, y = s / 2 + (r() - 0.5) * s * 0.45, rad = s * (0.12 + r() * 0.25);
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, `rgba(255,255,255,${0.1 + r() * 0.12})`);
-    gr.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, s, s);
+// nebulosa procedurale: nubi e filamenti sfrangiati, non una macchia tonda
+const nebulaTex = (() => {
+  const S = 256;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  const img = g.createImageData(S, S);
+  const { fbm } = rumore3(mulberry32(7421));
+  const rnd = mulberry32(99);
+  const smooth = (a, b, x) => { const k = Math.max(0, Math.min(1, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  for (let y = 0; y < S; y++) {
+    const ny = (y + 0.5) / S * 2 - 1;
+    for (let x = 0; x < S; x++) {
+      const nx = (x + 0.5) / S * 2 - 1;
+      const rr = Math.hypot(nx, ny);
+      // dominio deformato: dà filamenti e bordi irregolari
+      const wx = nx + 0.42 * (fbm(nx * 2.2 + 3.1, ny * 2.2 + 1.7, 0.5, 3) - 0.5);
+      const wy = ny + 0.42 * (fbm(nx * 2.2 + 8.4, ny * 2.2 + 6.2, 2.5, 3) - 0.5);
+      const f1 = fbm(wx * 3.1 + 1.0, wy * 3.1 + 5.0, 4.0, 4);
+      const f2 = fbm(wx * 6.6 + 9.0, wy * 6.6 + 2.0, 7.0, 3);
+      const cresta = 1 - Math.abs(2 * f2 - 1);
+      const nube = smooth(0.30, 0.78, f1);
+      const filo = 0.30 + 0.70 * cresta * cresta;
+      const bordo = 1 - smooth(0.55, 1.0, rr);
+      const grana = 0.82 + 0.36 * rnd();
+      const a = Math.max(0, Math.min(1, nube * filo * bordo * grana * 1.25));
+      const k = (y * S + x) * 4;
+      img.data[k] = img.data[k + 1] = img.data[k + 2] = 255;
+      img.data[k + 3] = Math.round(a * 255);
+    }
   }
-  // bordo morbido
-  const m = g.createRadialGradient(s / 2, s / 2, s * 0.25, s / 2, s / 2, s / 2);
-  m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(1, 'rgba(0,0,0,1)');
-  g.globalCompositeOperation = 'destination-out'; g.fillStyle = m; g.fillRect(0, 0, s, s);
-});
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
 const ringTex = canvasTex(128, (g, s) => {
   g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 3;
   g.beginPath(); g.arc(s / 2, s / 2, s * 0.42, 0, Math.PI * 2); g.stroke();
@@ -107,7 +265,7 @@ const starMat = new THREE.ShaderMaterial({
     uniform float uTime; uniform float uYear; uniform float uScale; uniform float uFocus; uniform float uFocusEnd; uniform float uFocusMix; uniform float uView;
     uniform float uStelle; uniform float uStelleMin; uniform float uDimStelle; uniform float uEspo;
     uniform float uBrillio; uniform float uBrillioVel; uniform float uCalo; uniform float uMondo;
-    varying vec3 vColor; varying float vAlpha;
+    varying vec3 vColor; varying float vAlpha; varying float vSpike;
     void main() {
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       float appear = clamp((uYear - aDeath) * 1.5 + 1.0, 0.0, 1.0);
@@ -122,6 +280,10 @@ const starMat = new THREE.ShaderMaterial({
       float raw = s * uScale / -mv.z;
       gl_PointSize = s > 0.0 ? clamp(raw, 2.5, 160.0) : 0.0;
       float k = clamp(raw / 2.5, 0.0, 1.0);
+      // i raggi di diffrazione spettano solo alle stelle davvero brillanti
+      float bri = smoothstep(2.4, 9.0, s);
+      vSpike = bri * bri;
+      // il colore resta quello semantico dell'età: solo il brillio accende la luce
       vColor = aColor * (1.0 + pulse * 0.7);
       // brillio: la luce trema in modo irregolare (tre onde con velocità diverse per ogni stella)
       float tb = uTime * uBrillioVel;
@@ -136,21 +298,25 @@ const starMat = new THREE.ShaderMaterial({
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */`
-    varying vec3 vColor; varying float vAlpha;
+    varying vec3 vColor; varying float vAlpha; varying float vSpike;
     void main() {
       vec2 p = gl_PointCoord - 0.5;
       float d = length(p) * 2.0;
       if (d > 1.0) discard;
-      float core = smoothstep(0.32, 0.0, d);
-      float glow = exp(-d * d * 5.0) * 0.55;
-      float spikes = (max(0.0, 1.0 - abs(p.x) * 40.0) + max(0.0, 1.0 - abs(p.y) * 40.0)) * (1.0 - d) * 0.35;
+      float core = smoothstep(0.30, 0.0, d);
+      float glow = exp(-d * d * 8.0) * 0.50;
+      float halo = exp(-d * d * 2.4) * 0.11;
+      // raggio morbido: si assottiglia verso i bordi invece di restare una croce netta
+      float raggio = max(0.0, 1.0 - abs(p.x) * 34.0) + max(0.0, 1.0 - abs(p.y) * 34.0);
+      float spikes = raggio * (1.0 - d) * (1.0 - d) * 0.55 * vSpike;
       // tutto deve spegnersi prima del bordo del punto, se no con i colori forti si vede il quadratino
       float edge = 1.0 - smoothstep(0.45, 1.0, d);
-      glow = exp(-d * d * 9.0) * 0.55;
-      float a = (core + glow + spikes) * vAlpha * edge;
-      gl_FragColor = vec4(min(vColor, vec3(2.2)) * (core * 1.6 + glow + spikes) * vAlpha * edge, a);
+      float shape = (core * 1.45 + glow + halo + spikes) * edge;
+      float a = shape * vAlpha;
+      // tutta la stella, nucleo compreso, conserva la sua tinta: niente bianco che mangia il colore
+      gl_FragColor = vec4(min(vColor * shape * edge * vAlpha, vec3(2.2)), a);
     }`,
-  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
 });
 
 // alone di ogni galassia, tutti in un solo oggetto: più membri = più grande e più luminoso.
@@ -158,12 +324,16 @@ const starMat = new THREE.ShaderMaterial({
 const haloMat = new THREE.ShaderMaterial({
   uniforms: { uScale: shared.uScale, uYear: shared.uYear, uFocus: shared.uFocus, uFocusEnd: shared.uFocusEnd, uFocusMix: shared.uFocusMix, uView: shared.uView, uAloni: shared.uAloni, uMondo: shared.uMondo, uPaese: shared.uPaese, uTime: shared.uTime, uEspo: shared.uEspo },
   vertexShader: /* glsl */`
-    attribute float aR; attribute float aLight; attribute float aFirst; attribute vec3 aColor; attribute float aGal; attribute float aPaese; attribute float aM;
+    attribute float aR; attribute float aLight; attribute float aFirst; attribute vec3 aColor; attribute float aGal; attribute float aPaese; attribute float aM; attribute float aArms;
     uniform float uPaese;
     uniform float uScale; uniform float uYear; uniform float uFocus; uniform float uFocusEnd; uniform float uFocusMix; uniform float uView; uniform float uAloni; uniform float uMondo; uniform float uTime; uniform float uEspo;
-    varying vec3 vColor; varying float vAng;
+    varying vec3 vColor; varying float vAng; varying float vArms; varying float vSquash;
     void main() {
-      vAng = fract(sin(aGal * 12.9898) * 43758.5453) * 3.14159;
+      float rag = fract(sin(aGal * 12.9898) * 43758.5453);
+      vAng = rag * 3.14159;
+      vArms = max(2.0, aArms);
+      // ogni galassia vista con la sua inclinazione: di faccia, di tre quarti o quasi di taglio
+      vSquash = mix(0.30, 0.95, fract(sin(aGal * 57.31) * 43758.5453));
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       float d = -mv.z;
       float appear = clamp((uYear - aFirst) * 0.6 + 0.2, 0.0, 1.0);
@@ -193,24 +363,27 @@ const haloMat = new THREE.ShaderMaterial({
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */`
-    varying vec3 vColor; varying float vAng;
+    varying vec3 vColor; varying float vAng; varying float vArms; varying float vSquash;
     void main() {
-      // una galassia si riconosce da una stella: disco ovale inclinato, nucleo chiaro, due bracci
+      // una galassia si riconosce da una stella: disco inclinato, nucleo caldo, bracci a spirale logaritmica
       vec2 q = gl_PointCoord - 0.5;
       float c = cos(vAng), s = sin(vAng);
       q = vec2(c * q.x - s * q.y, s * q.x + c * q.y);
-      q.y /= 0.5;
+      q.y /= mix(0.5, vSquash, 0.75);
       float r = length(q) * 2.0;
       if (r > 1.0) discard;
       float th = atan(q.y, q.x);
-      float braccio = 0.5 + 0.5 * cos(2.0 * th - 7.0 * r);
-      float disco = exp(-r * r * 2.2) * sqrt(1.0 - r) * (0.35 + 0.85 * braccio) * 0.8;
-      float nucleo = exp(-r * r * 40.0) * 0.7;
-      vec3 col = vColor * disco + mix(vColor, vec3(1.0, 0.95, 0.85) * length(vColor), 0.6) * nucleo;
-      float a = disco + nucleo;
-      gl_FragColor = vec4(col, a);
+      // bracci a spirale: luminosi al centro (niente buco nero) e via via più aperti verso il bordo
+      float phase = vArms * th - 6.5 * r * (1.0 + 0.45 * r);
+      float braccio = pow(0.5 + 0.5 * cos(phase), 1.4);
+      float bordo = sqrt(max(0.0, 1.0 - r));
+      float disco = exp(-r * r * 2.3) * bordo * (0.34 + 0.82 * braccio) * 0.76;
+      float nucleo = exp(-r * r * 38.0) * 0.58;
+      // stesso colore della galassia, solo un po' più vivo al centro: mai bianco
+      vec3 col = vColor * (disco + nucleo * 1.15);
+      gl_FragColor = vec4(col, disco + nucleo);
     }`,
-  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
 });
 const DETAILED = 120; // galassie con polvere e nebulose vere (le più grandi)
 
@@ -234,10 +407,10 @@ function dustMaterial(appear) {
       void main() {
         float d = length(gl_PointCoord - 0.5) * 2.0;
         if (d > 1.0) discard;
-        float a = exp(-d * d * 4.0) * (1.0 - d);
+        float a = (exp(-d * d * 8.0) * 0.85 + exp(-d * d * 2.2) * 0.20) * (1.0 - d);
         gl_FragColor = vec4(vColor * a, a);
       }`,
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
   });
 }
 
@@ -271,6 +444,7 @@ let posDirty = true;       // posizioni da ricaricare sulla GPU
 let galaxyObjs = [];       // per galassia: { appear, nebulae: [sprite], core } o null se senza dettagli
 let detailedObjs = [];
 let linesObj = null;
+let ultimeLinee = -1;
 let universeRadius = 600;
 let selected = -1, hovered = -1;
 const flashes = new Map(); // indice -> tempo di inizio
@@ -378,6 +552,16 @@ function aggiungiStelle(ids, start) {
   posDirty = true;
 }
 
+// tinte delle galassie: una sola famiglia calda (oro, crema, ambra, pesca) così il cosmo resta
+// coerente e non un arcobaleno; i colori semantici dell'età restano alle stelle
+const GAL_TINTS = [[1.0, 0.68, 0.34], [1.0, 0.82, 0.52], [1.0, 0.58, 0.28], [0.98, 0.72, 0.52]];
+function galaxyTint(hue, out) {
+  const t = (((hue % 1) + 1) % 1) * 3;
+  const i = Math.min(2, Math.floor(t)), f = t - i;
+  const a = GAL_TINTS[i], b = GAL_TINTS[i + 1];
+  return out.setRGB(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f);
+}
+
 function buildUniverse() {
   alberoDi = -2;
   const prevIds = U ? U.stars.map(s => s.id) : [];
@@ -462,7 +646,7 @@ function buildUniverse() {
   macroGeo.setAttribute('position', new THREE.BufferAttribute(mp, 3));
   macroGeo.setAttribute('color', new THREE.BufferAttribute(mc, 3));
   macroObj = new THREE.LineSegments(macroGeo, new THREE.LineBasicMaterial({
-    vertexColors: true, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexColors: true, transparent: true, opacity: 0.35, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
   }));
   macroObj.frustumCulled = false;
   uni.add(macroObj);
@@ -472,7 +656,7 @@ function buildUniverse() {
   linesGeo.setAttribute('position', new THREE.BufferAttribute(lp, 3));
   linesGeo.setAttribute('color', new THREE.BufferAttribute(lc, 3));
   const lines = linesObj = new THREE.LineSegments(linesGeo, new THREE.LineBasicMaterial({
-    vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
   }));
   lines.frustumCulled = false;
   uni.add(lines);
@@ -506,7 +690,7 @@ function buildUniverse() {
   galMulti = multi;
   const G = multi.length;
   const hp = new Float32Array(G * 3), hr = new Float32Array(G), hl = new Float32Array(G), hf = new Float32Array(G), hc = new Float32Array(G * 3);
-  const hg = new Float32Array(G), hpa = new Float32Array(G), hm = new Float32Array(G);
+  const hg = new Float32Array(G), hpa = new Float32Array(G), hm = new Float32Array(G), ha = new Float32Array(G);
   const maxM = U.galaxies.reduce((a, g) => Math.max(a, gN(g)), 1);
   const hcol = new THREE.Color();
   multi.forEach((gi, k) => {
@@ -517,8 +701,9 @@ function buildUniverse() {
     hf[k] = g.first;
     hg[k] = gi;
     hm[k] = m;
+    ha[k] = g.arms || 2;
     hpa[k] = g.paese ? ccIdx(g.paese) : -1;
-    hcol.setHSL(g.hue, 0.55, 0.55).lerp(new THREE.Color(1, 0.85, 0.6), 0.25);
+    galaxyTint(g.hue, hcol);
     hc.set([hcol.r, hcol.g, hcol.b], k * 3);
   });
   const haloGeo = new THREE.BufferGeometry();
@@ -530,6 +715,7 @@ function buildUniverse() {
   haloGeo.setAttribute('aGal', new THREE.BufferAttribute(hg, 1));
   haloGeo.setAttribute('aPaese', new THREE.BufferAttribute(hpa, 1));
   haloGeo.setAttribute('aM', new THREE.BufferAttribute(hm, 1));
+  haloGeo.setAttribute('aArms', new THREE.BufferAttribute(ha, 1));
   haloGeoG = haloGeo;
   const halos = new THREE.Points(haloGeo, haloMat);
   halos.frustumCulled = false;
@@ -567,30 +753,42 @@ function buildGalaxy(g) {
   const m = gN(g);
   const count = m === 1 ? 0 : Math.min(9000, Math.round((m === 1 ? 160 : 500 + m * 260) + g.candles * 12 + g.memories * 30 + g.visits * 3));
   const pos = new Float32Array(count * 3), col = new Float32Array(count * 3), size = new Float32Array(count);
-  const hueCol = new THREE.Color().setHSL(g.hue, 0.55, 0.55);
-  const warm = new THREE.Color(1.0, 0.78, 0.5);
+  const hueCol = galaxyTint(g.hue, new THREE.Color());
+  const warm = new THREE.Color(1.0, 0.76, 0.46);
+  const young = new THREE.Color(0.78, 0.88, 1.0), rose = new THREE.Color(1.0, 0.56, 0.64);
   const c = new THREE.Color();
+  // ogni galassia ha la sua inclinazione: la polvere vive nel piano del disco, come le stelle
+  const arm0 = r() * Math.PI * 2;
+  const arms = Math.max(2, g.arms || 2);
   for (let k = 0; k < count; k++) {
     let x, y, z;
     if (m === 1) {
       const rad = g.R * 1.4 * Math.pow(r(), 1.5), th = r() * Math.PI * 2, ph = (r() - 0.5) * Math.PI;
       x = Math.cos(th) * Math.cos(ph) * rad; y = Math.sin(ph) * rad * 0.6; z = Math.sin(th) * Math.cos(ph) * rad;
       c.copy(hueCol).lerp(warm, r() * 0.5);
-    } else if (r() < 0.22) {
-      const rad = g.R * 0.35 * Math.pow(r(), 1.4);
-      x = gauss() * rad; y = gauss() * rad * 0.45; z = gauss() * rad;
-      c.copy(warm).lerp(hueCol, r() * 0.3);
+    } else if (r() < 0.19) {
+      // rigonfiamento centrale: stelle vecchie, calde, disposte in uno sferoide schiacciato
+      const rad = g.R * 0.32 * Math.pow(r(), 1.5);
+      x = gauss() * rad; y = gauss() * rad * 0.42; z = gauss() * rad;
+      c.copy(warm).lerp(hueCol, r() * 0.28);
     } else {
-      const arm = Math.floor(r() * g.arms);
-      const rad = g.R * 1.3 * Math.pow(r(), 0.85) + 0.5;
-      const th = arm * Math.PI * 2 / g.arms + rad * 0.28 + gauss() * 0.3;
-      const spread = 0.6 + rad * 0.09;
-      x = Math.cos(th) * rad + gauss() * spread;
-      z = Math.sin(th) * rad + gauss() * spread;
-      y = gauss() * 0.7 * (1 - rad / (g.R * 1.6));
-      c.copy(hueCol).lerp(new THREE.Color(1, 1, 1), r() * 0.4).lerp(warm, Math.max(0, 1 - rad / g.R * 1.5) * 0.6);
+      // bracci a spirale logaritmica, con nodi di formazione stellare più azzurri e rosati
+      const arm = Math.floor(r() * arms);
+      const rad = g.R * 1.34 * Math.pow(r(), 0.82) + 0.5;
+      const th = arm0 + arm * Math.PI * 2 / arms + (Math.log(rad / g.R + 0.18) - Math.log(1.18)) * 1.9 + gauss() * 0.24;
+      const spread = 0.55 + rad * 0.10;
+      x = Math.cos(th) * rad + gauss() * spread * 0.55;
+      z = Math.sin(th) * rad + gauss() * spread * 0.55;
+      y = gauss() * 0.55 * Math.max(0.12, 1 - rad / (g.R * 1.6));
+      const q = r(), q2 = r();
+      // la tinta della galassia resta dominante: il centro vira appena al caldo,
+      // i nodi aggiungono solo un velo di rosa o di azzurro senza cambiare colore al disco
+      c.copy(hueCol).lerp(warm, Math.max(0, 1 - rad / g.R * 1.5) * 0.55);
+      if (q < 0.08) c.lerp(rose, 0.22 + q2 * 0.16);
+      else c.lerp(young, 0.07 + q2 * 0.13);
     }
-    const b = 0.07 + r() * 0.16;
+    // i granelli si accendono un po' di più nei nodi luminosi
+    const b = (0.07 + r() * 0.17) * (m > 1 && r() < 0.12 ? 1.25 : 1);
     pos.set([x, y, z], k * 3);
     col.set([c.r * b, c.g * b, c.b * b], k * 3);
     size[k] = 0.25 + r() * 0.9;
@@ -604,22 +802,26 @@ function buildGalaxy(g) {
   const nebulae = [];
   const nNeb = m === 1 ? 0 : 3 + Math.min(4, Math.floor(m / 3));
   for (let k = 0; k < nNeb; k++) {
+    // nubi tenui: la tinta nasce da quella della galassia, solo un poco più varia
     const mat = new THREE.SpriteMaterial({
-      map: nebulaTex, color: new THREE.Color().setHSL((g.hue + (r() - 0.5) * 0.12 + 1) % 1, 0.65, 0.5),
-      transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+      map: nebulaTex, color: galaxyTint(g.hue + (r() - 0.5) * 0.4, new THREE.Color()).lerp(new THREE.Color(0.86, 0.90, 1.0), r() * 0.18),
+      transparent: true, opacity: 0, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
     });
     const sp = new THREE.Sprite(mat);
-    const th = r() * Math.PI * 2, rad = m === 1 ? 0 : g.R * (0.3 + r() * 0.7);
-    sp.position.set(Math.cos(th) * rad, 0, Math.sin(th) * rad);
-    sp.scale.setScalar(g.R * (1.4 + r() * 1.2));
-    sp.userData.max = (0.03 + r() * 0.03) * (m > 40 ? 0.6 : 1) + Math.min(0.05, (g.candles + g.memories * 2) / 3000);
+    const th = r() * Math.PI * 2, rad = m === 1 ? 0 : g.R * (0.22 + r() * 0.6);
+    sp.position.set(Math.cos(th) * rad, (r() - 0.5) * g.R * 0.1, Math.sin(th) * rad);
+    // allungata lungo il braccio e ruotata, così sembra una nube del disco e non un cerchio
+    const lungo = g.R * (1.05 + r() * 0.9), corto = lungo * (0.34 + r() * 0.26);
+    sp.scale.set(lungo, corto, 1);
+    mat.rotation = -th + Math.PI / 2 + (r() - 0.5) * 0.9;
+    sp.userData.max = (0.026 + r() * 0.03) * (m > 40 ? 0.6 : 1) + Math.min(0.036, (g.candles + g.memories * 2) / 4000);
     grp.add(sp); nebulae.push(sp);
   }
   const core = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: glowTex, color: new THREE.Color(1.0, 0.82, 0.6), transparent: true, opacity: 0,
-    depthWrite: false, blending: THREE.AdditiveBlending,
+    map: glowTex, color: new THREE.Color(1.0, 0.80, 0.52), transparent: true, opacity: 0,
+    depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
   }));
-  core.scale.setScalar(m === 1 ? 4 : Math.min(g.R * 0.9, 14 + g.R * 0.25));
+  core.scale.setScalar(m === 1 ? 4 : Math.min(g.R * 0.72, 11 + g.R * 0.2));
   core.userData.max = m === 1 ? 0.1 : 0.12;
   grp.add(core);
   return { appear, nebulae, core, first: g.first, center: g.center, R: g.R };
@@ -697,33 +899,42 @@ function updateUniverse(t) {
   // persona scelta: i legami diretti pieni, poi sempre più tenui grado dopo grado, mai spenti
   if (selected !== alberoDi || T.uGradi !== alberoGradi) { alberoGradi = T.uGradi; calcolaAlbero(selected); }
   for (const [k, g] of albero) mostra(k, 1.4 * T.uLegami / 0.55 * Math.max(0.08, Math.pow(0.55, g - 1)));
-  linesGeo.setDrawRange(0, nl * 2);
-  linesGeo.attributes.position.needsUpdate = true;
-  linesGeo.attributes.color.needsUpdate = true;
+  if (nl || ultimeLinee) {
+    linesGeo.setDrawRange(0, nl * 2);
+    if (nl) {
+      linesGeo.attributes.position.needsUpdate = true;
+      linesGeo.attributes.color.needsUpdate = true;
+    }
+    ultimeLinee = nl;
+  }
   // i macro-legami sfumano quando si entra in una famiglia
   if (macroObj) macroObj.visible = false;  // i macro-legami restano spenti
 
-  // pianeti
-  const pp = planetGeo.attributes.position.array, ps = planetGeo.attributes.aSize.array;
-  planetData.forEach((p, k) => {
-    const a = t * p.speed + p.phase;
-    tmpQ.set(Math.cos(a) * p.rad, 0, Math.sin(a) * p.rad).applyQuaternion(p.tilt);
-    pp[k * 3] = worldPos[p.star * 3] + tmpQ.x;
-    pp[k * 3 + 1] = worldPos[p.star * 3 + 1] + tmpQ.y;
-    pp[k * 3 + 2] = worldPos[p.star * 3 + 2] + tmpQ.z;
-    ps[k] = starVisible(p.star) ? 0.3 : 0;
-  });
-  planetGeo.attributes.position.needsUpdate = true;
-  planetGeo.attributes.aSize.needsUpdate = true;
+  // pianeti (di solito nessuno, finché qualcuno non lascia un ricordo)
+  if (planetData.length) {
+    const pp = planetGeo.attributes.position.array, ps = planetGeo.attributes.aSize.array;
+    for (let k = 0; k < planetData.length; k++) {
+      const p = planetData[k], a = t * p.speed + p.phase;
+      tmpQ.set(Math.cos(a) * p.rad, 0, Math.sin(a) * p.rad).applyQuaternion(p.tilt);
+      pp[k * 3] = worldPos[p.star * 3] + tmpQ.x;
+      pp[k * 3 + 1] = worldPos[p.star * 3 + 1] + tmpQ.y;
+      pp[k * 3 + 2] = worldPos[p.star * 3 + 2] + tmpQ.z;
+      ps[k] = starVisible(p.star) ? 0.3 : 0;
+    }
+    planetGeo.attributes.position.needsUpdate = true;
+    planetGeo.attributes.aSize.needsUpdate = true;
+  }
 
   // galassie che appaiono col tempo
+  const V = shared.uView.value, focusMix = shared.uFocusMix.value, year = shared.uYear.value;
   for (const g of detailedObjs) {
-    let a = Math.max(0, Math.min(1, (shared.uYear.value - g.first) * 0.6 + 0.2));
-    if (!inFocus(g.gi)) a *= 1 - shared.uFocusMix.value;
-    { const V = shared.uView.value, d = camera.position.distanceTo(g.center); a *= 1 - Math.min(1, Math.max(0, (d - V * 0.6) / (V * 0.4))); }
+    let a = Math.max(0, Math.min(1, (year - g.first) * 0.6 + 0.2));
+    if (!inFocus(g.gi)) a *= 1 - focusMix;
+    const d = camera.position.distanceTo(g.center);
+    a *= 1 - Math.min(1, Math.max(0, (d - V * 0.6) / (V * 0.4)));
     g.appear.value = a;
     // da vicino le nebulose si diradano, così si leggono le stelle
-    const near = Math.max(0.12, Math.min(1, (camera.position.distanceTo(g.center) - g.R * 0.5) / (g.R * 3)));
+    const near = Math.max(0.12, Math.min(1, (d - g.R * 0.5) / (g.R * 3)));
     g.core.material.opacity = g.core.userData.max * a * near * T.uNuclei;
     for (const s of g.nebulae) s.material.opacity = s.userData.max * a * near * T.uNebulose;
   }
@@ -785,7 +996,7 @@ function galaxyAppear(g) { return Math.min(1, Math.max(0, (shared.uYear.value - 
 // così a nessuno zoom un ammasso diventa una macchia bianca; da vicino, stelle rade, torna piena
 const ESPO_SOGLIA = 0.3;
 let espoT = 0, espoTarget = 1, espoDens = 0;
-const espoM = new THREE.Matrix4(), espoCell = new Float32Array(160);
+const espoM = new THREE.Matrix4(), espoCell = new Float32Array(160), espoOrd = new Float32Array(160), espoSize = new THREE.Vector2();
 function updateEspo() {
   const now = performance.now();
   if (starGeo && now - espoT > 250) {
@@ -828,9 +1039,10 @@ function updateEspo() {
         espoCell[Math.min(9, (cy + 1) * 5 | 0) * 16 + Math.min(15, (cx + 1) * 8 | 0)] += b * px * px * 0.05 * hs;
       }
     }
-    const v = new THREE.Vector2(); renderer.getDrawingBufferSize(v);
-    const area = v.x * v.y / 160, ord = Array.from(espoCell).sort((a, b) => b - a);
-    espoDens = ord[8] / area; // la nona zona più piena: un'unica stella grande non basta a spegnere tutto
+    renderer.getDrawingBufferSize(espoSize);
+    const area = espoSize.x * espoSize.y / 160;
+    espoOrd.set(espoCell); espoOrd.sort();
+    espoDens = espoOrd[160 - 9] / area; // la nona zona più piena: un'unica stella grande non basta a spegnere tutto
     espoTarget = espoDens > ESPO_SOGLIA ? Math.max(0.3, Math.pow(ESPO_SOGLIA / espoDens, 0.75)) : 1;
   }
   const u = shared.uEspo;
@@ -840,7 +1052,8 @@ function updateEspo() {
 // mirini: da vicino ogni stella che si può cliccare ha un cerchietto sottile di dimensione fissa sullo
 // schermo, così anche le stelle deboli si vedono e si centrano; quella sotto il mouse si accende
 const MIRA_D = 160, MIRA_N = 320;
-let miraT = 0, miraList = [];
+let miraT = 0, miraList = [], ultimeMire = -1;
+const miraP = new THREE.Vector3();
 const miraGeo = new THREE.BufferGeometry();
 miraGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MIRA_N * 3), 3));
 miraGeo.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(MIRA_N), 1));
@@ -869,7 +1082,7 @@ mira.renderOrder = 5;
 scene.add(mira);
 function updateMira() {
   const now = performance.now();
-  const pos = miraGeo.attributes.position.array, al = miraGeo.attributes.aA.array, p = new THREE.Vector3();
+  const pos = miraGeo.attributes.position.array, al = miraGeo.attributes.aA.array, p = miraP;
   if (now - miraT > 200 && !flight) {
     miraT = now;
     const focused = focusGal >= 0 && shared.uFocusMix.value > 0.5, cand = [];
@@ -892,8 +1105,49 @@ function updateMira() {
     al[n] = i === hovered ? 2 : inF ? 0.45 : 0.55 * Math.min(1, (MIRA_D - d) / 40);
     n++;
   }
-  miraGeo.attributes.position.needsUpdate = miraGeo.attributes.aA.needsUpdate = true;
-  miraGeo.setDrawRange(0, n);
+  if (n || ultimeMire) {
+    if (n) { miraGeo.attributes.position.needsUpdate = miraGeo.attributes.aA.needsUpdate = true; }
+    miraGeo.setDrawRange(0, n);
+    ultimeMire = n;
+  }
+}
+
+// ------------------------------------------------------------------ qualità adattiva
+// I display densi (2x) con mezzo milione di stelle e bloom sono pesanti: si parte da 1.5x
+// e, se i fotogrammi medi restano lenti, si abbassa il pixel ratio e si alleggerisce il bloom.
+// Se il motore torna fluido, la qualità risale da sola.
+function applyPixelRatio() {
+  const pr = pixelRatioNow();
+  renderer.setPixelRatio(pr);
+  composer.setPixelRatio(pr);
+  updateScale();
+  mira.material.uniforms.uPx.value = pr;
+}
+function aggiornaBloom() {
+  bloom.livelli = qualScale < 0.7 ? 4 : qualScale < 0.86 ? 5 : 6;
+}
+aggiornaBloom();
+let ultimoFrame = performance.now(), tempoFrame = 0, nFrame = 0, lento = 0, veloce = 0;
+function adattaQualita() {
+  const now = performance.now(), dt = now - ultimoFrame;
+  ultimoFrame = now;
+  if (dt > 250 || document.hidden) { tempoFrame = 0; nFrame = 0; return; }
+  tempoFrame += dt; nFrame++;
+  if (tempoFrame < 900) return;
+  const media = tempoFrame / nFrame;
+  tempoFrame = 0; nFrame = 0;
+  if (media > 27) { lento++; veloce = 0; }
+  else if (media < 17.5) { veloce++; lento = 0; }
+  else { lento = 0; veloce = 0; return; }
+  if (lento >= 2 && qualScale > 0.56) {
+    lento = 0;
+    qualScale = Math.max(0.55, qualScale * 0.85);
+    applyPixelRatio(); aggiornaBloom();
+  } else if (veloce >= 6 && qualScale < 1) {
+    veloce = 0;
+    qualScale = Math.min(1, qualScale / 0.85);
+    applyPixelRatio(); aggiornaBloom();
+  }
 }
 
 let galScelta = [], galSceltaT = 0;
@@ -927,10 +1181,11 @@ function scegliNomiGalassie(focused) {
   out.sort((a, b) => b[2] - a[2]);
   return out.slice(0, 120);
 }
+const labelP = new THREE.Vector3();
 function updateLabels() {
   const NEAR = 48;
   const cand = [];
-  const p = new THREE.Vector3();
+  const p = labelP;
   const consider = i => {
     if (!starVisible(i)) return;
     const d = camera.position.distanceTo(starPos(i, p));
@@ -956,7 +1211,7 @@ function updateLabels() {
   if (focused) cand.sort((a, b) => (b[0] === selected || b[0] === hovered) - (a[0] === selected || a[0] === hovered) || a[1] - b[1]);
   const taken = [];
   const visti = new Set();
-  for (const [i, d] of cand.slice(0, (focused ? 400 : 36) + parente.size)) {
+  for (const [i, d] of cand.slice(0, (focused ? 5000 : 36) + parente.size)) {
     if (visti.has(i)) continue;
     visti.add(i);
     const sp = project(starPos(i, p));
@@ -975,11 +1230,13 @@ function updateLabels() {
       el._onClick = () => app.select(person.id);
     }
     const op = rl || i === selected || i === hovered || focused || d === -0.5 ? 1 : Math.min(1, (NEAR - d) / 18);
-    el.style.opacity = op;
-    el.style.display = op > 0.02 ? '' : 'none';
-    el.style.transform = `translate(${sp[0] + 12}px, ${sp[1] - 10}px)`;
+    const disp = op > 0.02 ? '' : 'none';
+    const tr = `translate(${sp[0] + 12}px, ${sp[1] - 10}px)`;
+    if (el._op !== op) { el._op = op; el.style.opacity = op; }
+    if (el._disp !== disp) { el._disp = disp; el.style.display = disp; }
+    if (el._tr !== tr) { el._tr = tr; el.style.transform = tr; }
   }
-  for (; k < starLabels.length; k++) starLabels[k].style.display = 'none';
+  for (; k < starLabels.length; k++) if (starLabels[k]._disp !== 'none') { starLabels[k]._disp = 'none'; starLabels[k].style.display = 'none'; }
 
   // nomi delle galassie: in ogni zona i cognomi che sullo schermo pesano di più (più membri, più vicine).
   // La scelta si rifà 5 volte al secondo; la posizione segue la camera a ogni fotogramma.
@@ -1004,12 +1261,13 @@ function updateLabels() {
       el.innerHTML = `${esc(g.name)}<small>${g.sub ? g.sub + ' · ' : ''}${t('stars', { n: gN(g) })}</small>`;
     }
     el._onClick = () => app.flyToGalaxy(gi);
-    el.style.display = '';
-    el.style.opacity = op;
-    el.style.fontSize = size + 'em';
-    el.style.transform = `translate(-50%, 0) translate(${sp[0]}px, ${sp[1] + 10}px)`;
+    const fs = size + 'em', tr = `translate(-50%, 0) translate(${sp[0]}px, ${sp[1] + 10}px)`;
+    if (el._disp !== '') { el._disp = ''; el.style.display = ''; }
+    if (el._op !== op) { el._op = op; el.style.opacity = op; }
+    if (el._fs !== fs) { el._fs = fs; el.style.fontSize = fs; }
+    if (el._tr !== tr) { el._tr = tr; el.style.transform = tr; }
   }
-  for (; gk < galaxyLabels.length; gk++) galaxyLabels[gk].style.display = 'none';
+  for (; gk < galaxyLabels.length; gk++) { const el = galaxyLabels[gk]; if (el._disp !== 'none') { el._disp = 'none'; el.style.display = 'none'; } }
 
   // galassie trovate dalla ricerca: ognuna ha un anello con paese e stelle, sempre visibile
   let mk = 0;
@@ -1024,10 +1282,11 @@ function updateLabels() {
       el.innerHTML = `<i></i><span>${g.paese ? bandiera(g.paese) + ' ' : ''}${esc(g.name)} · ${gN(g)}</span>`;
     }
     el._onClick = () => app.flyToGalaxy(gi, true);
-    el.style.display = '';
-    el.style.transform = `translate(${sp[0]}px, ${sp[1]}px)`;
+    const tr = `translate(${sp[0]}px, ${sp[1]}px)`;
+    if (el._disp !== '') { el._disp = ''; el.style.display = ''; }
+    if (el._tr !== tr) { el._tr = tr; el.style.transform = tr; }
   }
-  for (; mk < markLabels.length; mk++) markLabels[mk].style.display = 'none';
+  for (; mk < markLabels.length; mk++) { const el = markLabels[mk]; if (el._disp !== 'none') { el._disp = 'none'; el.style.display = 'none'; } }
 }
 let cercate = [];
 const markLabels = [];
@@ -1048,19 +1307,21 @@ function flyTo(target, dist, dur = 1.8, followIndex = -1) {
 }
 controls.addEventListener('start', () => { flight = null; });
 
+const camTmp = new THREE.Vector3(), camTo = new THREE.Vector3(), camD = new THREE.Vector3();
 function updateCamera(t) {
   if (flight) {
     const k = Math.min(1, (t - flight.t0) / flight.dur), e = ease(k);
-    const tgt = flight.followIndex >= 0 ? starPos(flight.followIndex) : flight.target;
-    camera.position.lerpVectors(flight.fromCam, tgt.clone().add(flight.offset), e);
+    const tgt = flight.followIndex >= 0 ? starPos(flight.followIndex, camTmp) : flight.target;
+    camTo.copy(tgt).add(flight.offset);
+    camera.position.lerpVectors(flight.fromCam, camTo, e);
     controls.target.lerpVectors(flight.fromT, tgt, e);
-    if (k >= 1) { flight = null; followLast = selected >= 0 ? starPos(selected) : null; }
+    if (k >= 1) { flight = null; followLast = selected >= 0 ? starPos(selected).clone() : null; }
   } else if (selected >= 0 && followLast) {
     // segue la stella scelta (le stelle doppie orbitano)
-    const p = starPos(selected);
-    const d = p.clone().sub(followLast);
-    camera.position.add(d); controls.target.add(d);
-    followLast = p;
+    const p = starPos(selected, camTmp);
+    camD.copy(p).sub(followLast);
+    camera.position.add(camD); controls.target.add(camD);
+    followLast.copy(p);
   }
 }
 
@@ -1091,6 +1352,7 @@ function setFocus(gi) {
   const box = document.getElementById('focus-chip');
   if (box) {
     box.hidden = !g;
+    document.body.classList.toggle('has-focus', !!g);
     if (g?.cluster) {
       let tot = 0; for (let k = focusA; k <= focusB; k++) tot += gN(U.galaxies[k]);
       box.querySelector('span').textContent = `${g.name} · ${t('galaxies', { n: g.cluster.k })} · ${t('stars', { n: tot })}`;
@@ -1333,6 +1595,7 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
   updateScale();
+  viewShiftApplied = NaN; // riapplica lo scostamento scheda alla nuova finestra
 });
 
 // ------------------------------------------------------------------ API per l'interfaccia
@@ -1405,12 +1668,16 @@ const app = {
   // con la scheda aperta il cielo si sposta a sinistra, così la stella scelta resta visibile
   setPanelOpen(open) { viewShiftTarget = open && innerWidth > 760 ? 190 : 0; },
 };
-let viewShift = 0, viewShiftTarget = 0;
+let viewShift = 0, viewShiftTarget = 0, viewShiftApplied = 0;
 function updateViewShift() {
   if (Math.abs(viewShift - viewShiftTarget) < 0.5) viewShift = viewShiftTarget;
   else viewShift += (viewShiftTarget - viewShift) * 0.08;
-  if (viewShift === 0) camera.clearViewOffset();
-  else camera.setViewOffset(innerWidth, innerHeight, viewShift, 0, innerWidth, innerHeight);
+  // aggiorna la proiezione solo quando lo scostamento cambia davvero (evita una matrice nuova a ogni frame)
+  const q = Math.round(viewShift * 2) / 2;
+  if (q === viewShiftApplied) return;
+  viewShiftApplied = q;
+  if (q === 0) camera.clearViewOffset();
+  else camera.setViewOffset(innerWidth, innerHeight, q, 0, innerWidth, innerHeight);
 }
 
 // ------------------------------------------------------------------ un universo per paese
@@ -1465,9 +1732,19 @@ function sceltaPaese() {
 }
 
 // ------------------------------------------------------------------ cosmo a pezzi
+// di default si usano i chunk .db3 (compressi); i JSON restano come ripiego o con ?formato=json
+let usaDb3 = false;
 const pezzi = new Map();
+async function caricaPezzo(n) {
+  const pad = String(n).padStart(4, '0');
+  if (usaDb3) {
+    try { return await loadChunkDb3(`data/cosmo/db3/p/${pad}.db3`); }
+    catch (e) { console.warn('pezzo db3 non disponibile, uso il JSON:', n, e); }
+  }
+  return fetchJson(`data/cosmo/p/${pad}.json`);
+}
 const pezzo = n => {
-  if (!pezzi.has(n)) pezzi.set(n, fetchJson(`data/cosmo/p/${String(n).padStart(4, '0')}.json`).catch(e => { pezzi.delete(n); throw e; }));
+  if (!pezzi.has(n)) pezzi.set(n, caricaPezzo(n).catch(e => { pezzi.delete(n); throw e; }));
   return pezzi.get(n);
 };
 const inCarico = new Map();
@@ -1509,11 +1786,24 @@ const pausa = () => new Promise(r => requestAnimationFrame(() => r()));
 
 // ------------------------------------------------------------------ avvio
 if (COSMO) {
-  // due file: le entità (cognomi e persone sole) e dove stanno nel cielo. Peso noto, percentuale vera.
-  const fatto = [0, 0], tot = [31e6, 12e6];
-  const prog = j => (got, all) => { fatto[j] = got; if (all) tot[j] = all; caricamento(t('loading_sky'), 0.9 * (fatto[0] + fatto[1]) / (tot[0] + tot[1])); };
+  // indice .db3 (un file compresso, più veloce e leggero); se manca si torna ai due JSON
+  const formato = new URLSearchParams(location.search).get('formato');
+  let E = null, P = null;
   caricamento(t('loading_sky'), 0);
-  const [E, P] = await Promise.all([fetchJson('data/cosmo/entita.json', prog(0)), fetchJson('data/cosmo/posizioni.json', prog(1))]);
+  if (formato !== 'json') {
+    try {
+      const R = await loadIndexDb3('data/cosmo/db3/index.db3', (got, all) => {
+        if (all) caricamento(t('loading_sky'), 0.9 * Math.min(1, got / all));
+      });
+      E = R.E; P = R.P; usaDb3 = true;
+    } catch (e) { console.warn('indice db3 non disponibile, uso i JSON:', e); }
+  }
+  if (!E) {
+    // due file: le entità (cognomi e persone sole) e dove stanno nel cielo.
+    const fatto = [0, 0], tot = [31e6, 12e6];
+    const prog = j => (got, all) => { fatto[j] = got; if (all) tot[j] = all; caricamento(t('loading_sky'), 0.9 * (fatto[0] + fatto[1]) / (tot[0] + tot[1])); };
+    [E, P] = await Promise.all([fetchJson('data/cosmo/entita.json', prog(0)), fetchJson('data/cosmo/posizioni.json', prog(1))]);
+  }
   caricamento(t('loading_light', { n: E.galassie.length + E.singoli.length }), 0.92); await pausa();
   CG = cosmoGalaxies(E, P.pos);
   if (P.paesi) { mondo = costruisciPaesi(P, shared); scene.add(mondo.gruppo); sceltaPaese(); }
@@ -1617,5 +1907,7 @@ renderer.setAnimationLoop(() => {
   paeseGuardato();
   if (U) updateMira();
   updateEspo();
+  skyBackdrop.position.copy(camera.position);
   composer.render();
+  adattaQualita();
 });

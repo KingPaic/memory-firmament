@@ -213,9 +213,11 @@ export function costruisciPaesi(P, shared) {
       if (!p.vis) { p.el.style.display = ''; p.vis = true; }
       const size = Math.max(11, Math.min(30, rpx / 6));
       const op = Math.min(1, (rpx - 14) / 20) * Math.min(1, (d - p.R * 1.2) / (p.R * 1.5));
-      p.el.style.transform = `translate(-50%, -50%) translate(${((v.x + 1) / 2 * W).toFixed(1)}px, ${sy.toFixed(1)}px)`;
-      p.el.style.fontSize = size.toFixed(1) + 'px';
-      p.el.style.opacity = op.toFixed(2);
+      const tr = `translate(-50%, -50%) translate(${((v.x + 1) / 2 * W).toFixed(1)}px, ${sy.toFixed(1)}px)`;
+      const fs = size.toFixed(1) + 'px', opS = op.toFixed(2);
+      if (p.el._tr !== tr) { p.el._tr = tr; p.el.style.transform = tr; }
+      if (p.el._fs !== fs) { p.el._fs = fs; p.el.style.fontSize = fs; }
+      if (p.el._op !== opS) { p.el._op = opS; p.el.style.opacity = opS; }
     }
     // da lontanissimo le tende restano un filo; nel cuore di un paese si spengono
     rmat.uniforms.uRes.value.set(W / 2, Hh / 2);

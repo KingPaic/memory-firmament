@@ -9,7 +9,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { T } from './regola.js';
-import { t } from './i18n.js';
+import { t, t as tr } from './i18n.js';
 
 const SKY = 2000;          // raggio della volta delle stelle
 const EYE = new THREE.Vector3(0, 1.6, 0);
@@ -79,7 +79,11 @@ export function openMeadow(app, personId, { onLaunch, onClose } = {}) {
 
   // ------------------------------------------------------------ scena
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  // come nel firmamento: sui display densi si parte da 1.5x e si scende se il prato arranca
+  const basePR = Math.min(devicePixelRatio || 1, 2);
+  let qualScale = Math.min(1, 1.5 / basePR);
+  const pixelRatioNow = () => Math.max(0.75, basePR * qualScale);
+  renderer.setPixelRatio(pixelRatioNow());
   renderer.setSize(innerWidth, innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -482,13 +486,33 @@ export function openMeadow(app, personId, { onLaunch, onClose } = {}) {
   for (let i = 0; i < FF; i++) { ffBase.push([(R() - 0.5) * 40, 0.3 + R() * 1.6, -3 - R() * 10 + (R() < 0.4 ? 10 : 0), R() * 10]); }
   const ffGeo = new THREE.BufferGeometry(); ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
   const ffAlpha = new Float32Array(FF); ffGeo.setAttribute('aA', new THREE.BufferAttribute(ffAlpha, 1));
-  const ff = new THREE.Points(ffGeo, new THREE.ShaderMaterial({
+  const ffMat = new THREE.ShaderMaterial({
     uniforms: { uPR: { value: renderer.getPixelRatio() } },
     vertexShader: `attribute float aA; varying float vA; uniform float uPR; void main(){ vA=aA; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize = 26.0*uPR/ -mv.z + 1.5; gl_Position=projectionMatrix*mv; }`,
     fragmentShader: `varying float vA; void main(){ float d=length(gl_PointCoord-0.5)*2.0; if(d>1.0) discard; float a=exp(-d*d*6.0)*(1.0-d)*vA; gl_FragColor=vec4(vec3(0.75,1.0,0.35)*a*2.0,a); }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-  }));
+  });
+  const ff = new THREE.Points(ffGeo, ffMat);
   ff.frustumCulled = false; scene.add(ff);
+
+  // qualità adattiva del prato: pixel ratio e livelli di bloom seguono i fotogrammi reali
+  function applyPrQuality() {
+    const pr = pixelRatioNow();
+    renderer.setPixelRatio(pr); composer.setPixelRatio(pr);
+    skyMat.uniforms.uPR.value = pr; ffMat.uniforms.uPR.value = pr;
+    bloom.livelli = qualScale < 0.7 ? 4 : qualScale < 0.86 ? 5 : 6;
+  }
+  let ultimoFrame = performance.now(), tempoFrame = 0, nFrame = 0, lento = 0, veloce = 0;
+  function adattaPrQuality() {
+    const now = performance.now(), dt = now - ultimoFrame; ultimoFrame = now;
+    if (dt > 250 || document.hidden) { tempoFrame = 0; nFrame = 0; return; }
+    tempoFrame += dt; nFrame++;
+    if (tempoFrame < 900) return;
+    const media = tempoFrame / nFrame; tempoFrame = 0; nFrame = 0;
+    if (media > 27) { lento++; veloce = 0; } else if (media < 17.5) { veloce++; lento = 0; } else { lento = 0; veloce = 0; return; }
+    if (lento >= 2 && qualScale > 0.56) { lento = 0; qualScale = Math.max(0.55, qualScale * 0.85); applyPrQuality(); }
+    else if (veloce >= 6 && qualScale < 1) { veloce = 0; qualScale = Math.min(1, qualScale / 0.85); applyPrQuality(); }
+  }
 
   // foschia bassa che si muove piano sull'acqua e sul bordo del prato
   const mist = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
@@ -674,7 +698,8 @@ export function openMeadow(app, personId, { onLaunch, onClose } = {}) {
       F = Math.min(1, (t - lit0) / 1.5);
       if (state === 'accesa' && t - lit0 > 3.2) {
         state = 'vola'; launch0 = t;
-        msg.innerHTML = t('pr_rise');
+        // tr invece di t: dentro frame «t» è il tempo trascorso
+        msg.innerHTML = tr('pr_rise');
       }
       if (state === 'accesa') {
         lantern.position.set(START.x, START.y + Math.sin(t * 1.2) * 0.015 + F * 0.05, START.z);
@@ -690,8 +715,8 @@ export function openMeadow(app, personId, { onLaunch, onClose } = {}) {
         lantern.rotation.z = Math.sin(u * 1.1) * 0.08 * sway;
         if (state === 'vola' && lp.distanceTo(EYE) > SKY * 0.96) {
           state = 'arrivata'; arrivedAt = t;
-          msg.innerHTML = t('pr_done', { name: esc(p?.name || '') });
-          btnBack.textContent = t('pr_back'); btnBack.classList.add('primary');
+          msg.innerHTML = tr('pr_done', { name: esc(p?.name || '') });
+          btnBack.textContent = tr('pr_back'); btnBack.classList.add('primary');
         }
       }
     }
@@ -728,6 +753,7 @@ export function openMeadow(app, personId, { onLaunch, onClose } = {}) {
     camera.lookAt(look);
     composer.render();
     updateLabels(state === 'arrivata');
+    adattaPrQuality();
   }
   renderer.setAnimationLoop(frame);
 

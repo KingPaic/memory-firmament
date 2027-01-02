@@ -168,22 +168,31 @@ export const getPerson = id => byId.get(id) || store.persons.find(p => p.id === 
 /** Parenti di una persona, dal suo punto di vista. I fratelli includono chi ha un genitore in comune. */
 export function relationsOf(id) {
   const parents = new Set(), children = new Set(), spouses = new Set(), siblings = new Set();
+  const allRelIds = new Set();
   for (const e of store.edges) {
     if (e.type === 'parent') {
-      if (e.b === id) parents.add(e.a);
-      if (e.a === id) children.add(e.b);
+      if (e.b === id) { parents.add(e.a); allRelIds.add(e.a); }
+      if (e.a === id) { children.add(e.b); allRelIds.add(e.b); }
     } else if (e.type === 'spouse') {
-      if (e.a === id) spouses.add(e.b);
-      if (e.b === id) spouses.add(e.a);
+      if (e.a === id) { spouses.add(e.b); allRelIds.add(e.b); }
+      if (e.b === id) { spouses.add(e.a); allRelIds.add(e.a); }
     } else if (e.type === 'sibling') {
-      if (e.a === id) siblings.add(e.b);
-      if (e.b === id) siblings.add(e.a);
+      if (e.a === id) { siblings.add(e.b); allRelIds.add(e.b); }
+      if (e.b === id) { siblings.add(e.a); allRelIds.add(e.a); }
     }
   }
   for (const e of store.edges) {
-    if (e.type === 'parent' && parents.has(e.a) && e.b !== id) siblings.add(e.b);
+    if (e.type === 'parent' && parents.has(e.a) && e.b !== id) { siblings.add(e.b); allRelIds.add(e.b); }
   }
-  const ok = s => [...s].filter(x => getPerson(x));
+  const p = getPerson(id);
+  const parseY = d => { const m = /^-?\d+/.exec(d || ''); return m ? +m[0] : 2000; };
+  const pDeath = p ? parseY(p.death) : 2000;
+
+  const allRel = [...allRelIds].map(x => getPerson(x)).filter(Boolean);
+  allRel.sort((a, b) => Math.abs(parseY(a.death) - pDeath) - Math.abs(parseY(b.death) - pDeath));
+  const allowed = new Set(allRel.slice(0, 100).map(x => x.id));
+
+  const ok = s => [...s].filter(x => allowed.has(x) && getPerson(x));
   return { parents: ok(parents), children: ok(children), spouses: ok(spouses), siblings: ok(siblings) };
 }
 

@@ -17,6 +17,7 @@ import re
 import sys
 import unicodedata
 from collections import Counter, defaultdict
+from datetime import date
 
 from common import DATA, ROOT, write_json
 from paesi import codice
@@ -51,23 +52,81 @@ def anno(d):
 
 
 def necrologi(people):
-    """Necrologi italiani di scrap/memoriesbooks.csv (solo in locale, la cartella scrap non si pubblica)."""
-    f = os.path.join(ROOT, 'scrap', 'memoriesbooks.csv')
-    if not os.path.exists(f) or '--senza-necrologi' in sys.argv:
+    """Necrologi italiani di scrap/*.csv (solo in locale, la cartella scrap non si pubblica).
+    Scarta chi non ha data di morte. Doppione = stesso nome e stesse date di nascita e morte,
+    oppure stesso nome e stesso comune con data di morte entro 10 giorni."""
+    if '--senza-necrologi' in sys.argv:
         return 0
     iso = lambda d: '-'.join(reversed(d.split('/'))) if re.match(r'^\d{2}/\d{2}/\d{4}$', d or '') else ''
-    n = 0
-    with open(f, encoding='utf-8') as fh:
-        for r in csv.DictReader(fh):
-            death = iso(r['data_morte'])
-            nome = r['nome'].strip()
-            if not death or not nome:
-                continue
-            birth = iso(r['data_nascita'])
-            if birth == death:
-                birth = ''
-            people.append([f"mb-{r['id']}", nome, birth, death, r['luogo_morte'] or r['luogo_nascita'] or 'Italia', 'IT'])
-            n += 1
+    chiave = lambda s: re.sub(r'[^a-z]', '', unicodedata.normalize('NFKD', s.lower()))
+    fonti = [('mb', 'memoriesbooks.csv', 'IT', 'Italia'),
+             ('af', 'annuncifunebri.csv', 'IT', 'Italia'),
+             ('ni', 'necrologi_italia.csv', 'IT', 'Italia'),
+             ('mo', 'monrif.csv', 'IT', 'Italia'),
+             ('bg', 'billiongraves.csv', 'IT', 'Italia'),
+             ('bg_au', 'billiongraves_au.csv', 'AU', 'Australia'),
+             ('fg_it', 'findagrave_it.csv', 'IT', 'Italia'),
+             ('fg_es', 'findagrave_es.csv', 'ES', 'Spagna'),
+             ('fg_nz', 'findagrave_nz.csv', 'NZ', 'Nuova Zelanda'),
+             ('fg_fr', 'findagrave_fr.csv', 'FR', 'Francia'),
+             ('fg_de', 'findagrave_de.csv', 'DE', 'Germania'),
+             ('bg_fr', 'billiongraves_fr.csv', 'FR', 'Francia'),
+             ('bg_de', 'billiongraves_de.csv', 'DE', 'Germania'),
+             ('bg_es', 'billiongraves_es.csv', 'ES', 'Spagna'),
+             ('bg_nz', 'billiongraves_nz.csv', 'NZ', 'Nuova Zelanda')]
+    viste, per_luogo, n, doppi = set(), defaultdict(list), 0, 0
+    # le persone gia' nel firmamento (Wikidata/GND/Unite) non vanno duplicate:
+    # stesso nome e cognome con stesse date di nascita e morte (o stesso luogo entro 10 giorni)
+    for p in people:
+        nome, birth, death, luogo = p[1], p[2], p[3], p[4]
+        nk = chiave(nome)
+        viste.add((nk, birth, death))
+        kl = (nk, chiave(re.sub(r'\s*\(.*', '', luogo)))
+        parti = death.split('-')
+        if len(parti) == 3:
+            try:
+                per_luogo[kl].append(date(*map(int, parti)).toordinal())
+            except ValueError:
+                pass
+    for pre, nomefile, cc, default_luogo in fonti:
+        f = os.path.join(ROOT, 'scrap', nomefile)
+        if not os.path.exists(f):
+            continue
+        with open(f, encoding='utf-8') as fh:
+            for r in csv.DictReader(fh):
+                death = iso(r['data_morte'])
+                if not death and r.get('death_year') and re.match(r'^\d{4}$', r['death_year'].strip()):
+                    death = f"{r['death_year'].strip()}-01-01"
+                nome = r['nome'].strip()
+                if not death or not nome:
+                    continue
+                birth = iso(r['data_nascita'])
+                if not birth and r.get('birth_year') and re.match(r'^\d{4}$', r['birth_year'].strip()):
+                    birth = f"{r['birth_year'].strip()}-01-01"
+                if birth == death:
+                    birth = ''
+                luogo = r['luogo_morte'] or r['luogo_nascita'] or default_luogo
+                nk = chiave(nome)
+                k = (nk, birth, death)
+                kl = (nk, chiave(re.sub(r'\s*\(.*', '', luogo)))
+                if k in viste:
+                    doppi += 1
+                    continue
+                parti = death.split('-')
+                if len(parti) == 3:
+                    try:
+                        dd = date(*map(int, parti)).toordinal()
+                        if any(abs(dd - x) <= 10 for x in per_luogo[kl]):
+                            doppi += 1
+                            continue
+                        per_luogo[kl].append(dd)
+                    except ValueError:
+                        pass
+                viste.add(k)
+                people.append([f"{pre}-{r['id']}", nome, birth, death, luogo, cc])
+                n += 1
+        print(f'necrologi: {pre} {n} cumulativi', flush=True)
+    print(f'necrologi: {doppi} doppioni tolti', flush=True)
     return n
 
 
@@ -86,6 +145,7 @@ def main():
             if q: per_qid[q] = pid
             if g: per_gnd[g] = pid
             people.append([pid, nome, norm_date(r['nascita']) or '', death, r.get('luogo') or PAESI.get(r['paese'], r['paese']) or '', codice(r['paese'])])
+        print(f'base: {len(people)} persone', flush=True)
     print(f'{necrologi(people)} necrologi italiani', flush=True)
     edges = list(dict.fromkeys(legami_gnd(per_gnd) + legami_wikidata(per_qid)))
     print(f'{len(people)} persone, {len(edges)} legami', flush=True)

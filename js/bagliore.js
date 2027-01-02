@@ -52,10 +52,11 @@ const MIX = `uniform sampler2D tBase; uniform sampler2D tBloom; uniform float uF
   }`;
 
 export class BaglioreMorbido extends Pass {
-  constructor(size, strength = 0.8, radius = 0.4, threshold = 0.2, livelli = 7) {
+  constructor(size, strength = 0.8, radius = 0.4, threshold = 0.2, livelli = 6) {
     super();
     this.strength = strength; this.radius = radius; this.threshold = threshold;
-    this.livelli = livelli;
+    // livelli è il numero di passi usati ora; livelliMax quelli allocati (la qualità adattiva può ridurlo)
+    this.livelli = livelli; this.livelliMax = livelli;
     const opt = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
     this.giu = []; this.su = [];
     for (let i = 0; i < livelli; i++) { this.giu.push(new THREE.WebGLRenderTarget(1, 1, opt)); this.su.push(new THREE.WebGLRenderTarget(1, 1, opt)); }
@@ -68,14 +69,14 @@ export class BaglioreMorbido extends Pass {
   }
   setSize(w, h) {
     let x = Math.max(1, w >> 1), y = Math.max(1, h >> 1);
-    for (let i = 0; i < this.livelli; i++) {
+    for (let i = 0; i < this.livelliMax; i++) {
       this.giu[i].setSize(x, y); this.su[i].setSize(x, y);
       x = Math.max(1, x >> 1); y = Math.max(1, y >> 1);
     }
   }
   _draw(renderer, m, target) { this.quad.material = m; renderer.setRenderTarget(target); this.quad.render(renderer); }
   render(renderer, writeBuffer, readBuffer) {
-    const N = this.livelli;
+    const N = Math.max(2, Math.min(this.livelli, this.livelliMax));
     const auto = renderer.autoClear; renderer.autoClear = false;
     // luci sopra la soglia, a metà risoluzione
     this.mPre.uniforms.tSrc.value = readBuffer.texture;
@@ -109,6 +110,48 @@ export class BaglioreMorbido extends Pass {
   dispose() {
     [...this.giu, ...this.su].forEach(r => r.dispose());
     [this.mPre, this.mGiu, this.mSu, this.mMix].forEach(m => m.dispose());
+    this.quad.dispose();
+  }
+}
+
+// Uscita finale del firmamento: le alte luci si comprimono dolcemente mantenendo la tinta
+// (così una galassia molto accesa resta dorata o azzurra invece di diventare bianca) e poi
+// si passa da lineare a sRGB. Sostituisce OutputPass, che con il tone mapping schiariva i colori.
+const USCITA = `uniform sampler2D tDiffuse; uniform float uSoglia; varying vec2 vUv;
+  void main(){
+    vec3 c = max(texture2D(tDiffuse, vUv).rgb, 0.0);
+    float m = max(c.r, max(c.g, c.b));
+    // ginocchio morbido: oltre la soglia il canale più forte tende a 1, gli altri lo seguono in proporzione
+    if (m > uSoglia) {
+      float mt = uSoglia + (1.0 - uSoglia) * (1.0 - exp(-(m - uSoglia) / (1.0 - uSoglia) * 1.7));
+      c *= mt / m;
+    }
+    // lineare -> sRGB
+    vec3 lo = c * 12.92;
+    vec3 hi = 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055;
+    vec3 o = mix(lo, hi, step(vec3(0.0031308), c));
+    gl_FragColor = vec4(clamp(o, 0.0, 1.0), 1.0);
+  }`;
+
+export class UscitaUniverso extends Pass {
+  constructor(soglia = 0.62) {
+    super();
+    this.uniforms = { tDiffuse: { value: null }, uSoglia: { value: soglia } };
+    this.material = mat(USCITA, this.uniforms);
+    this.quad = new FullScreenQuad(this.material);
+  }
+  render(renderer, writeBuffer, readBuffer) {
+    this.uniforms.tDiffuse.value = readBuffer.texture;
+    if (this.renderToScreen) {
+      renderer.setRenderTarget(null);
+      this.quad.render(renderer);
+    } else {
+      renderer.setRenderTarget(writeBuffer);
+      this.quad.render(renderer);
+    }
+  }
+  dispose() {
+    this.material.dispose();
     this.quad.dispose();
   }
 }

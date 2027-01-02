@@ -72,6 +72,16 @@ export function initUI(app) {
   const panel = $('#panel');
   let current = null;
 
+  // la barra in alto può andare a capo (finestre strette, lingue con testi lunghi):
+  // schede, anniversari e chip si tengono sotto la sua altezza reale
+  const topbar = $('#topbar');
+  if (topbar) {
+    const syncTop = () => document.documentElement.style.setProperty('--top-h', Math.ceil(topbar.getBoundingClientRect().height) + 8 + 'px');
+    syncTop();
+    if (window.ResizeObserver) new ResizeObserver(syncTop).observe(topbar);
+    else addEventListener('resize', syncTop);
+  }
+
   // ------------------------------------------------------------ scheda
   function showPerson(id) {
     const p = getPerson(id);
@@ -108,8 +118,8 @@ export function initUI(app) {
         age !== null ? ' · ' + t('age', { n: age }) : ''),
       h('div', { class: 'since' }, sinceText(p.death)),
       p.origin ? h('div', { class: 'since' }, t('from', { place: p.origin })) : null,
+      p.bio ? h('div', { class: 'since', style: 'opacity: 0.85; font-style: italic;' }, p.bio) : null,
       ann ? h('span', { class: 'badge' }, '✦ ' + ann) : null,
-      p.bio ? h('p', { class: 'bio' }, p.bio) : null,
 
       (rel.parents.length + rel.children.length + rel.spouses.length + rel.siblings.length)
         ? h('div', {}, h('h3', {}, t('constellation')),
@@ -191,7 +201,6 @@ export function initUI(app) {
     F.name.value = p?.name || '';
     F.birth.value = p?.birth || '';
     F.death.value = p?.death || '';
-    F.bio.value = p?.bio || '';
     F.origin.value = p?.origin || '';
     $('#origins').replaceChildren(...[...new Set(store.persons.map(x => x.origin).filter(Boolean))].sort().map(o => h('option', { value: o })));
     setPhotoPreview(p?.photo || null);
@@ -224,7 +233,7 @@ export function initUI(app) {
       p = { id: uid(), candles: 0, visits: 0, memories: [] };
       store.persons.push(p);
     }
-    Object.assign(p, { name, birth: F.birth.value || '', death, bio: F.bio.value.trim(), origin: F.origin.value.trim(), photo: photoData });
+    Object.assign(p, { name, birth: F.birth.value || '', death, origin: F.origin.value.trim(), photo: photoData });
     markEdited(p.id);
     const rows = [...rowsBox.querySelectorAll('.rel-row')].map(r => ({ rel: r.querySelector('[name=rel]').value, other: r.querySelector('[name=other]').value }));
     setPersonEdges(p.id, rows);
@@ -269,14 +278,16 @@ export function initUI(app) {
     } else galIdx = U.galaxies.map((g, gi) => ({ gi, key: g.key.startsWith('cognome:') ? g.key.slice(8) : norm(g.name), m: nG(g) }))
       .sort((a, b) => b.m - a.m);
   }
-  const galLabel = (gi, m) => {
+      const galLabel = (gi, m) => {
     const g = app.universe.galaxies[gi];
-    return `${g.name}${g.paese ? ` · ${bandiera(g.paese)} ${nomePaese(g.paese)}` : ''} · ${t('stars', { n: m })}`;
+    const dates = [g.first, g.latest].filter(Boolean).join('–');
+    return `${g.name}${dates ? ` (${dates})` : ''}${g.paese ? ` · ${bandiera(g.paese)} ${nomePaese(g.paese)}` : ''} · ${t('stars', { n: m })}`;
   };
   function matches(q, max = 12) {
     indexes();
     const out = [];
     const fq = q.replace(/^famiglia\s+/, '');
+    const w = fq.split(/\s+/).filter(Boolean);
     // galassie: cognome uguale prima, poi che inizia con, poi che contiene; le più grandi davanti
     const gal = [[], [], []];
     for (const x of galIdx) {
@@ -286,15 +297,22 @@ export function initUI(app) {
     }
     for (const x of gal.flat().slice(0, Math.ceil(max / 2))) out.push({ kind: 'g', gi: x.gi, key: x.key, label: galLabel(x.gi, x.m) });
     for (let i = 0; i < nameIdx.length && out.length < max; i++) {
-      if (nameIdx[i].includes(q)) out.push({ kind: 'p', id: store.persons[i].id, label: store.persons[i].name });
+      const p = store.persons[i], n = nameIdx[i];
+      if (w.every(word => n.includes(word))) {
+        const details = [
+          [p.birth ? yearOf(p.birth) : null, yearOf(p.death)].filter(Boolean).join('–'),
+          p.origin ? `${bandiera(p.origin.length === 2 ? p.origin : '') || ''} ${p.origin}` : null
+        ].filter(Boolean).join(' · ');
+        const label = `${p.name}${details ? ' · ' + details : ''}`;
+        out.push({ kind: 'p', id: p.id, label });
+      }
     }
     return out;
   }
   let sugg = [];
   search.addEventListener('input', () => {
     const q = norm(search.value);
-    // scelta di un suggerimento dalla tendina
-    const hit = sugg.find(s => s.label === search.value);
+    const hit = sugg.find(s => s.label === search.value || s.label.startsWith(search.value) || search.value.startsWith(s.label));
     if (hit) return go(hit);
     sugg = q.length >= 2 ? matches(q) : [];
     $('#names').replaceChildren(...sugg.map(s => h('option', { value: s.label })));
@@ -329,25 +347,25 @@ export function initUI(app) {
         h('button', { class: 'ris-x', title: '×', onclick: () => { risultati(); app.cercaGalassie(); } }, '×')),
       ...gis.map(gi => {
         const g = U.galaxies[gi];
+        const dates = [g.first, g.latest].filter(Boolean).join('–');
         return h('button', { class: 'ris-voce', onclick: () => app.flyToGalaxy(gi, true) },
-          `${g.paese ? bandiera(g.paese) + ' ' + nomePaese(g.paese) : '—'}${g.sub ? ' · ' + g.sub : ''}`, h('small', {}, String(n(gi))));
+          h('span', {}, `${g.paese ? bandiera(g.paese) + ' ' + nomePaese(g.paese) : '—'}${g.sub ? ' · ' + g.sub : ''}${dates ? ` (${dates})` : ''}`), h('small', {}, String(n(gi))));
       }));
   }
   // persone (caricate) il cui nome contiene tutte le parole cercate
   const trova = q => {
     indexes();
-    // ogni parola cercata deve essere l'inizio di una parola del nome ("bach" non trova "Rabacher")
     const w = q.split(/\s+/).filter(Boolean), out = [];
     for (let i = 0; i < nameIdx.length; i++) {
       const n = nameIdx[i];
-      if (w.every(x => n.startsWith(x) || n.includes(' ' + x))) out.push(i);
+      if (w.every(word => n.includes(word))) out.push(i);
     }
     return out;
   };
   const doSearch = async () => {
     const q = norm(search.value);
     if (!q) return;
-    const s = sugg.find(x => x.label === search.value);
+    const s = sugg.find(x => x.label === search.value || x.label.includes(search.value) || search.value.includes(x.label));
     if (s) return go(s);
     // una parola sola che è un cognome: tutte le sue galassie, non una persona qualunque
     if (!/\s/.test(q)) {

@@ -11,7 +11,7 @@ bonds (parents and children, spouses, siblings) draw constellations between the 
 
 ## What you can do
 
-- **Explore about 500,000 people**: 195,952 surname galaxies and 308,774 lone stars.
+- **Explore over 6.7 million people**: 438,041 surname galaxies and 250,996 lone stars across 181 countries.
 - **Search** a name or a surname, enter a family, click a star to see all its bonds.
 - **Light a candle** for someone and send a lantern up to their star.
 - **Let time flow**: the time bar makes the sky grow year after year.
@@ -43,6 +43,11 @@ Only open sources, merged by the scripts in `tools/`:
 The data in `data/cosmo/` comes from these sources and stays under their licences; please credit
 them if you reuse it.
 
+The web app reads the compressed SQLite databases in `data/cosmo/db3/` (`index.db3` plus one
+`p/NNNN.db3` chunk per surname group). At insert time duplicates are ignored: same name and surname (case-insensitive)
+with the same birth and death date, or with the same death date when birth is missing
+(`UNIQUE(nome_norm, nascita, morte)` + `INSERT OR IGNORE`), with global `blake2b` deduplication across chunks.
+
 ## Run it locally
 
 ```
@@ -59,6 +64,7 @@ Add `&lang=en` (or any other language code) to force a language.
 py tools/wikidata.py; py tools/gnd.py; py tools/unisci.py
 py tools/cosmo.py
 node tools/cosmo_layout.mjs
+py tools/db3.py
 ```
 
 ## Translations

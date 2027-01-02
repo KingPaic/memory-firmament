@@ -10,13 +10,14 @@ DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 FONTI = ['pantheon', 'crossver', 'gnd']   # la prima ha le date più precise: vince a parità
 
 
-def chiave(nome, morte):
-    n = re.sub(r'\s*\(.*$', '', nome.replace('_', ' '))
-    n = unicodedata.normalize('NFKD', n).encode('ascii', 'ignore').decode().lower()
-    n = re.sub(r'[^a-z ]', ' ', n)
-    n = ' '.join(n.split())
+def anno_nascita(nascita):
+    y = re.match(r'-?\d+', (nascita or '').strip())
+    return int(y.group()) if y else None
+
+
+def anno_morte(morte):
     y = re.match(r'-?\d+', (morte or '').strip())
-    return (n, int(y.group()) if y else None)
+    return int(y.group()) if y else None
 
 
 def piu_precisa(a, b):
@@ -24,7 +25,8 @@ def piu_precisa(a, b):
 
 
 def main():
-    tutti, ordine = {}, []
+    from collections import defaultdict
+    tutti, ordine = defaultdict(list), []
     conti = {}
     for f in FONTI:
         path = os.path.join(DATA, f + '_persone.csv')
@@ -34,33 +36,59 @@ def main():
         with open(path, encoding='utf-8') as fh:
             for r in csv.DictReader(fh):
                 letti += 1
-                k = chiave(r['nome'], r['morte'])
-                if not k[0] or k[1] is None:
+                n = re.sub(r'\s*\(.*$', '', r['nome'].replace('_', ' '))
+                n_norm = unicodedata.normalize('NFKD', n).encode('ascii', 'ignore').decode().lower()
+                n_norm = re.sub(r'[^a-z ]', ' ', n_norm)
+                n_norm = ' '.join(n_norm.split())
+                dy = anno_morte(r['morte'])
+                if not n_norm or dy is None:
                     continue
-                if k in tutti:
-                    v = tutti[k]
+                by = anno_nascita(r['nascita'])
+                q = r.get('qid', '').strip()
+                gnd_id = r.get('id', '').strip() if f == 'gnd' else ''
+
+                k = (n_norm, dy)
+                matched = None
+                for v in tutti[k]:
+                    v_by = anno_nascita(v['nascita'])
+                    v_q = v.get('qid', '').strip()
+                    v_gnd = v.get('gnd', '').strip()
+
+                    if q and v_q and q == v_q:
+                        matched = v; break
+                    if gnd_id and v_gnd and gnd_id == v_gnd:
+                        matched = v; break
+                    if by is not None and v_by is not None:
+                        if abs(by - v_by) > 1:
+                            continue
+                    matched = v; break
+
+                if matched:
+                    v = matched
                     v['nascita'] = piu_precisa(v['nascita'], r['nascita'])
                     v['morte'] = piu_precisa(v['morte'], r['morte'])
                     v['luogo'] = v['luogo'] or r.get('luogo', '')
                     v['paese'] = v['paese'] or r['paese']
-                    v['qid'] = v['qid'] or r.get('qid', '')
-                    if f == 'gnd': v['gnd'] = v['gnd'] or r.get('id', '')
+                    v['qid'] = v['qid'] or q
+                    if f == 'gnd': v['gnd'] = v['gnd'] or gnd_id
                     if f not in v['fonte'].split('+'):
                         v['fonte'] += '+' + f
                 else:
-                    tutti[k] = {'nome': r['nome'], 'nascita': r['nascita'], 'morte': r['morte'],
-                                'paese': r['paese'], 'luogo': r.get('luogo', ''), 'fonte': f,
-                                'qid': r.get('qid', ''), 'gnd': r.get('id', '') if f == 'gnd' else ''}
-                    ordine.append(k); nuovi += 1
+                    item = {'nome': r['nome'], 'nascita': r['nascita'], 'morte': r['morte'],
+                            'paese': r['paese'], 'luogo': r.get('luogo', ''), 'fonte': f,
+                            'qid': q, 'gnd': gnd_id}
+                    tutti[k].append(item)
+                    ordine.append(item)
+                    nuovi += 1
         conti[f] = (letti, nuovi)
         print(f'{f}: {letti} righe, {nuovi} nuove', flush=True)
     out = os.path.join(DATA, 'unite_persone.csv')
     with open(out, 'w', encoding='utf-8', newline='') as fh:
         w = csv.DictWriter(fh, ['nome', 'nascita', 'morte', 'paese', 'luogo', 'fonte', 'qid', 'gnd'])
         w.writeheader()
-        for k in ordine:
-            w.writerow(tutti[k])
-    doppie = sum(1 for v in tutti.values() if '+' in v['fonte'])
+        for item in ordine:
+            w.writerow(item)
+    doppie = sum(1 for lst in tutti.values() for v in lst if '+' in v['fonte'])
     print(f'unite_persone.csv: {len(ordine)} persone, {doppie} trovate in entrambe le fonti')
 
 
